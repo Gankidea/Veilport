@@ -1,6 +1,6 @@
 # Veilport 架构规范
 
-> 本规范为 **Veilport** 仓库的单一权威架构准则，配套自动化守卫单测 [test_architecture_guard.py](../outputs/vps-control/test_architecture_guard.py) 与 [test_backup_restore_sync.py](../outputs/vps-control/test_backup_restore_sync.py)，通过代码门禁持续约束依赖方向、安全边界、打包清单与前端契约。
+> 本规范为 **Veilport** 仓库的单一权威架构准则（项目总览见 [README.md](../README.md)），配套自动化守卫单测 [test_architecture_guard.py](../outputs/vps-control/test_architecture_guard.py) 与 [test_backup_restore_sync.py](../outputs/vps-control/test_backup_restore_sync.py)，通过代码门禁持续约束依赖方向、安全边界、打包清单与前端契约。
 
 ---
 
@@ -90,7 +90,7 @@ Layer 1 — 纯存储配置与领域服务层（零跨层反向依赖）
 
 Layer 2 — HTTP 接口与交互入口层（组合 Layer 0 & Layer 1）
   ├── app.py                (本地回环 HTTP 控制器、Handler、对外兼容 Facade)
-  ├── hosted.py             (公网 HTTPS 后台：会话/2FA/CSRF/审计/限速/订阅分发/静态路由重写)
+  ├── hosted.py             (公网 HTTPS 后台：Passkey/WebAuthn 与 TOTP 认证/30 天哈希会话/CSRF/审计/限速/订阅分发/静态路由重写)
   └── enroll.py             (终端交互式 VPS 接入向导)
 
 Layer 3 — 前端原生分层（outputs/vps-control/web/，零构建有序加载）
@@ -151,4 +151,4 @@ Layer 3 — 前端原生分层（outputs/vps-control/web/，零构建有序加�
 2. **架构守卫**：`outputs/vps-control/test_architecture_guard.py`（零三方依赖、单向分层与无顶层循环导入、`remote.py` 纯标准库 stdin 可执行、公网/本机权限边界、静态资源一致、前端无外部 CDN/无 `transition: all`/主题 token 一致性、`.gitignore` 白名单与防泄漏、核心文档零死链、内嵌远端脚本语法与自托管模板安全守卫）。
 3. **同步契约与全量单元测试**：`outputs/vps-monitor`（严格 `ResourceWarning`）+ `outputs/vps-control` + `work/` 全绿。
 4. **官方双内核静态校验**：使用本机官方 `mihomo` 与 `sing-box` 二进制校验 18/18 导出配置场景。
-5. **回环浏览器端到端验收**：无头 Chrome 校验 6 视口浅/深双主题几何布局（`LAYOUT_GEOMETRY_OK`）、WCAG 对比度（`THEME_WCAG_CONTRAST_OK`）与零 JS 异常（`ZERO_JS_EXCEPTIONS_OK`）。
+5. **回环浏览器端到端验收**：无头 Chrome 校验虚拟 CTAP2 Passkey 注册登录（`PASSKEY_WEBAUTHN_E2E_OK`）、30 天会话与用户筛选/5 维体检（`STAGE1_UX_PACK_UI_OK`）、6 视口浅/深双主题几何布局（`LAYOUT_GEOMETRY_OK`）、WCAG 对比度（`THEME_WCAG_CONTRAST_OK`）与零 JS 异常（`ZERO_JS_EXCEPTIONS_OK`）。

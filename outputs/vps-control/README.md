@@ -6,7 +6,7 @@
 
 ## 启动方式
 
-运行仅需 Python 3.10+、OpenSSH 客户端与 `curl`（整站加密离机备份另需 `openssl`）；**零 `pip` / `npm` 依赖**。
+运行仅需 Python 3.10+、OpenSSH 客户端与 `curl`（Passkey/WebAuthn 验签与整站加密离机备份另需系统 `openssl`）；**零 `pip` / `npm` 依赖**。
 
 - **macOS**：双击项目根目录或本目录的 `启动面板.command`（终端接入向导：`接入VPS.command` / `终端接入.command`）
 - **Windows**：双击 `启动面板.bat`（原生 Windows 使用已授权 SSH 私钥）
@@ -34,7 +34,7 @@ VPS_CONTROL_DATA=/tmp/veilport-demo python3 -B -X utf8 app.py --no-open
 
 ## 模块结构与测试
 
-四层单向依赖、模块清单与打包契约详见 [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md)，完整使用说明见 [使用说明.md](../使用说明.md)。
+项目总览见 [README.md](../../README.md)，四层单向依赖、模块清单与打包契约详见 [docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md)，完整使用说明见 [使用说明.md](../使用说明.md)。
 
 ```bash
 # 运行统一离线质量门禁（推荐，与 GitHub Actions CI 同源）
