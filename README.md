@@ -209,12 +209,10 @@ python3 -B work/run_checks.py --skip-cores
 python3 -B work/run_checks.py --with-browser --require-cores --json
 ```
 
-| 门禁项 | 覆盖内容 |
-| --- | --- |
-| 洁净度与语法 | 零跟踪密钥 / 字节码 / 游离图片；全量 `.py` 编译检查与 `web/*.js` `node --check` |
-| 架构守卫与单测 | 零三方依赖、四层单向依赖、无循环导入、`remote.py` stdin 独立执行、公网/本机权限边界、备份同步契约、核心文档零死链与全量单元测试（[`test_architecture_guard.py`](outputs/vps-control/test_architecture_guard.py)） |
-| 官方双内核校验 | 使用本机官方 `mihomo` 与 `sing-box` 二进制校验 18 组导出配置（单栈/双栈/数字地址/名称碰撞/自定义直连与去广告） |
-| 回环浏览器验收 | Headless Chrome 实测登录、30 天会话重启持久化、虚拟 CTAP2 Passkey 注册与登录、用户搜索筛选、5 维体检、6 视口浅/深双主题布局几何、WCAG 对比度与零 JS 异常（[`verify_loopback_browser.py`](outputs/vps-control/verify_loopback_browser.py)） |
+- **洁净度与语法**：零跟踪密钥 / 字节码 / 游离图片；全量 `.py` 编译检查与 `web/*.js` `node --check`。
+- **架构守卫与单测**：零三方依赖、四层单向依赖、无循环导入、`remote.py` stdin 独立执行、公网/本机权限边界、备份同步契约、核心文档零死链与全量单元测试（[`test_architecture_guard.py`](outputs/vps-control/test_architecture_guard.py)）。
+- **官方双内核校验**：使用本机官方 `mihomo` 与 `sing-box` 二进制校验 18 组导出配置（单栈/双栈/数字地址/名称碰撞/自定义直连与去广告）。
+- **回环浏览器验收**：Headless Chrome 实测登录、30 天会话重启持久化、虚拟 CTAP2 Passkey 注册与登录、用户搜索筛选、5 维体检、6 视口浅/深双主题布局几何、WCAG 对比度与零 JS 异常（[`verify_loopback_browser.py`](outputs/vps-control/verify_loopback_browser.py)）。
 
 **离线门禁未覆盖边界**（需在维护窗口或真机环境独立验证）：真实运营商 IPv4/IPv6 与晚高峰链路质量、Apple Touch ID / Face ID 真机硬件认证器交互、生产权威 DNS 切流、远端 Certbot 真实续签以及独立空白 Debian 13 目标机的 OS 级全栈持久化恢复。
 
