@@ -1,0 +1,39 @@
+# 脱敏标准生产 Compose 模板：统一去 Caddy 架构（仅保留业务容器）
+# 宿主机 Nginx（127.0.0.1:8443 + Certbot）统一终止 TLS/HTTP2 并反代至 127.0.0.1:18000。
+# 敏感变量（如 BACKUP_PASSPHRASE）仅存放在宿主机 /opt/infra/.env（权限 0600），禁止写入本文件。
+
+services:
+  vaultwarden:
+    image: ${VW_IMAGE:-vaultwarden/server:latest}
+    container_name: infra-vaultwarden
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18000:80"
+    volumes:
+      - /opt/infra/vaultwarden/data:/data
+    environment:
+      DOMAIN: "https://${VAULT_DOMAIN:-vault.example.com}"
+      SIGNUPS_ALLOWED: "${VW_SIGNUPS_ALLOWED:-false}"
+      INVITATIONS_ALLOWED: "false"
+      SHOW_PASSWORD_HINT: "false"
+      WEBSOCKET_ENABLED: "true"
+      EXTENDED_LOGGING: "true"
+      LOG_LEVEL: "warn"
+      ADMIN_TOKEN: ""
+      ROCKET_ADDRESS: "0.0.0.0"
+      ROCKET_PORT: "80"
+      TZ: "Asia/Shanghai"
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:80/alive"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

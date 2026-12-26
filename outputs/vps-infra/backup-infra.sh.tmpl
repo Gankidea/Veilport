@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# 脱敏标准每日在线加密备份脚本模板（/opt/infra/backup-infra.sh）
+# - 使用 sqlite3 .backup 进行一致性热备，避免直接拷贝持锁数据库
+# - 显式使用 UTC 时间戳（date -u +%Y%m%d-%H%M%S），消除非 UTC 主机 RPO 偏差
+# - OpenSSL 参数与 outputs/vps-backup/pull_infra_backups.py 100% 对齐
+# - 仅在本次备份成功落盘并校验非空后，滚动保留最新 7 份
+
+set -euo pipefail
+umask 077
+
+INFRA_ROOT="/opt/infra"
+ENV_FILE="${INFRA_ROOT}/.env"
+PASS_FILE="${INFRA_ROOT}/.backup-passphrase"
+BACKUP_DIR="${INFRA_ROOT}/backups"
+VW_DATA_DIR="${INFRA_ROOT}/vaultwarden/data"
+VW_DB="${VW_DATA_DIR}/db.sqlite3"
+KEEP_COUNT=7
+CIPHER="aes-256-cbc"
+PBKDF2_ITER="200000"
+
+BACKUP_PASSPHRASE=""
+if [[ ! -L "${ENV_FILE}" && -f "${ENV_FILE}" && -s "${ENV_FILE}" ]]; then
+  BACKUP_PASSPHRASE="$(
+    awk -F= '/^[[:space:]]*BACKUP_PASSPHRASE=/{sub(/^[[:space:]]*BACKUP_PASSPHRASE=/, ""); gsub(/\r$/, ""); print; exit}' "${ENV_FILE}"
+  )"
+  BACKUP_PASSPHRASE="${BACKUP_PASSPHRASE#\"}"
+  BACKUP_PASSPHRASE="${BACKUP_PASSPHRASE%\"}"
+  BACKUP_PASSPHRASE="${BACKUP_PASSPHRASE#\'}"
+  BACKUP_PASSPHRASE="${BACKUP_PASSPHRASE%\'}"
+fi
+
+if [[ -z "${BACKUP_PASSPHRASE}" && ! -L "${PASS_FILE}" && -f "${PASS_FILE}" && -s "${PASS_FILE}" ]]; then
+  BACKUP_PASSPHRASE="$(tr -d '\r\n' < "${PASS_FILE}")"
+fi
+
+if [[ -z "${BACKUP_PASSPHRASE}" ]]; then
+  echo "ERROR: ${ENV_FILE} 未设置 BACKUP_PASSPHRASE 且 ${PASS_FILE} 不可用" >&2
+  exit 1
+fi
+
+HAS_VW=0
+HAS_NTFY=0
+HAS_GC=0
+if [[ -f "${VW_DB}" && ! -L "${VW_DB}" ]]; then
+  HAS_VW=1
+fi
+if [[ (-f "${INFRA_ROOT}/ntfy/lib/user.db" && ! -L "${INFRA_ROOT}/ntfy/lib/user.db") || (-f "${INFRA_ROOT}/ntfy/cache/cache.db" && ! -L "${INFRA_ROOT}/ntfy/cache/cache.db") ]]; then
+  HAS_NTFY=1
+fi
+if [[ (-f "${INFRA_ROOT}/goatcounter/data/goatcounter.sqlite3" && ! -L "${INFRA_ROOT}/goatcounter/data/goatcounter.sqlite3") || (-f "${INFRA_ROOT}/goatcounter/data/db.sqlite3" && ! -L "${INFRA_ROOT}/goatcounter/data/db.sqlite3") ]]; then
+  HAS_GC=1
+fi
+if [[ "${HAS_VW}" -eq 0 && "${HAS_NTFY}" -eq 0 && "${HAS_GC}" -eq 0 ]]; then
+  echo "ERROR: 未在 ${INFRA_ROOT} 发现可备份的应用数据库（Vaultwarden / ntfy / GoatCounter 均不存在）" >&2
+  exit 1
+fi
+
+mkdir -p "${BACKUP_DIR}"
+chmod 0700 "${BACKUP_DIR}"
+
+TS="$(date -u +%Y%m%d-%H%M%S)"
+FINAL_OUT="${BACKUP_DIR}/infra-${TS}.tar.gz.enc"
+TMP_OUT="${FINAL_OUT}.tmp.$$"
+STAGE_DIR="$(mktemp -d /tmp/vps-infra-backup.XXXXXX)"
+chmod 0700 "${STAGE_DIR}"
+
+cleanup() {
+  rm -rf "${STAGE_DIR}" "${TMP_OUT}"
+}
+trap cleanup EXIT
+
+mkdir -p "${STAGE_DIR}/opt/infra"
+
+backup_sqlite_if_present() {
+  local src="$1"
+  local rel_dst="$2"
+  if [[ -f "${src}" && ! -L "${src}" ]]; then
+    local dst="${STAGE_DIR}/${rel_dst}"
+    mkdir -p "$(dirname "${dst}")"
+    sqlite3 "${src}" ".timeout 10000" ".backup '${dst}'"
+  fi
+}
+
+# 1. 在线一致性备份 Vaultwarden SQLite 主库（已安装时热备，未安装则跳过）
+if [[ "${HAS_VW}" -eq 1 ]]; then
+  mkdir -p "${STAGE_DIR}/opt/infra/vaultwarden/data"
+  sqlite3 "${VW_DB}" ".timeout 10000" ".backup '${STAGE_DIR}/opt/infra/vaultwarden/data/db.sqlite3'"
+fi
+
+# 1b. 自动检测并热备其他轻量应用 SQLite 数据库（存在即热备，不存在则优雅跳过）
+# ntfy: user.db / cache.db
+backup_sqlite_if_present "${INFRA_ROOT}/ntfy/lib/user.db" "opt/infra/ntfy/lib/user.db"
+backup_sqlite_if_present "${INFRA_ROOT}/ntfy/cache/cache.db" "opt/infra/ntfy/cache/cache.db"
+if [[ -d "${INFRA_ROOT}/ntfy/etc" && ! -L "${INFRA_ROOT}/ntfy/etc" ]]; then
+  mkdir -p "${STAGE_DIR}/opt/infra/ntfy"
+  cp -a "${INFRA_ROOT}/ntfy/etc" "${STAGE_DIR}/opt/infra/ntfy/etc"
+fi
+
+# GoatCounter: goatcounter.sqlite3（及默认 db.sqlite3 兜底）
+backup_sqlite_if_present "${INFRA_ROOT}/goatcounter/data/goatcounter.sqlite3" "opt/infra/goatcounter/data/goatcounter.sqlite3"
+backup_sqlite_if_present "${INFRA_ROOT}/goatcounter/data/db.sqlite3" "opt/infra/goatcounter/data/db.sqlite3"
+
+# 2. 附带关键附件、密钥与编排文件（绝不包含 .env 明文或 backups/ 目录）
+if [[ "${HAS_VW}" -eq 1 ]]; then
+  for item in config.json rsa_key.pem rsa_key.pub.pem rsa_key.der rsa_key.pub.der attachments sends icon_cache; do
+    if [[ -e "${VW_DATA_DIR}/${item}" && ! -L "${VW_DATA_DIR}/${item}" ]]; then
+      cp -a "${VW_DATA_DIR}/${item}" "${STAGE_DIR}/opt/infra/vaultwarden/data/${item}"
+    fi
+  done
+fi
+
+if [[ -f "${INFRA_ROOT}/docker-compose.yml" && ! -L "${INFRA_ROOT}/docker-compose.yml" ]]; then
+  cp -a "${INFRA_ROOT}/docker-compose.yml" "${STAGE_DIR}/opt/infra/docker-compose.yml"
+fi
+
+# 3. 流式打包并加密（口令经环境变量传入，不出现在 ps 命令行）
+export BACKUP_PASSPHRASE
+tar -czf - -C "${STAGE_DIR}" opt/infra \
+  | openssl enc "-${CIPHER}" -pbkdf2 -iter "${PBKDF2_ITER}" -salt -pass env:BACKUP_PASSPHRASE -out "${TMP_OUT}"
+unset BACKUP_PASSPHRASE
+
+if [[ ! -s "${TMP_OUT}" ]]; then
+  echo "ERROR: 生成的加密备份文件为空" >&2
+  exit 1
+fi
+
+chmod 0600 "${TMP_OUT}"
+mv -f "${TMP_OUT}" "${FINAL_OUT}"
+
+# 4. 仅在本次成功落盘后滚动保留最新 KEEP_COUNT 份
+mapfile -t ALL_BACKUPS < <(
+  find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'infra-*.tar.gz.enc' -printf '%f\n' | sort -r
+)
+if (( ${#ALL_BACKUPS[@]} > KEEP_COUNT )); then
+  for old in "${ALL_BACKUPS[@]:KEEP_COUNT}"; do
+    rm -f "${BACKUP_DIR}/${old}"
+  done
+fi
+
+echo "OK: ${FINAL_OUT}"

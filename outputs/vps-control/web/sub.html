@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230066cc'/%3E%3Cpath d='M9 10l7 12.5L23 10' fill='none' stroke='%23ffffff' stroke-width='2.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='9.5' r='1.7' fill='%23ffffff'/%3E%3C/svg%3E">
+  <title>Veilport · 专属连接向导</title>
+  <script src="/sub-assets/home-theme.js"></script>
+  <link rel="stylesheet" href="/sub-assets/hosted.css">
+  <link rel="stylesheet" href="/sub-assets/style.css">
+  <script defer src="/sub-assets/qrcode.js"></script>
+  <script defer src="/sub-assets/sub.js"></script>
+  <script defer src="/sub-assets/theme-controls.js"></script>
+</head>
+<body class="entry-page sub-portal-page">
+  <a class="skip" href="#main">跳至主要内容</a>
+  <header class="entry-header">
+    <span class="wordmark"><em id="sub-brand-name" class="wordmark-brand">Veilport</em><span>专属连接向导</span></span>
+    <div class="entry-header-actions">
+      <div class="theme-switcher" role="group" aria-label="配色主题" data-theme-switcher>
+        <button type="button" class="theme-opt" data-theme-value="light" aria-pressed="false" aria-label="浅色主题" title="浅色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg></button>
+        <button type="button" class="theme-opt" data-theme-value="dark" aria-pressed="false" aria-label="深色主题" title="深色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.5A8.5 8.5 0 0 1 9.5 3.6a8.5 8.5 0 1 0 10.9 10.9Z"/></svg></button>
+        <button type="button" class="theme-opt is-active" data-theme-value="system" aria-pressed="true" aria-label="跟随系统" title="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+      </div>
+      <span class="pill ready" id="sub-status-pill">可用</span>
+    </div>
+  </header>
+  <main class="sub-portal-main" id="main">
+    <section class="panel sub-hero">
+      <div class="sub-hero-head">
+        <span class="sub-node-meta" id="sub-node-name">节点连接</span>
+        <span class="pill neutral" id="sub-expire-pill">长期有效</span>
+      </div>
+      <h1 id="sub-user-title" class="sub-user-title">正在加载…</h1>
+      <p class="subtitle" id="sub-user-note">VLESS / REALITY / Vision</p>
+      <p class="notice error" id="sub-enforced-banner" role="alert" hidden></p>
+      <p class="sub-custom-note" id="sub-custom-note" hidden></p>
+      <div class="sub-quota-box" id="sub-quota-box">
+        <div class="sub-quota-head">
+          <span id="sub-usage-text">已用 0 MB</span>
+          <span id="sub-quota-text">不限配额</span>
+        </div>
+        <p class="sub-recent-line" id="sub-recent-text" hidden></p>
+        <progress id="sub-quota-bar" max="100" value="0" aria-label="已用流量配额占比"></progress>
+      </div>
+    </section>
+
+    <section class="panel sub-import-card">
+      <div class="section-heading">
+        <div>
+          <h2>导入到客户端</h2>
+          <p>请先安装客户端。若浏览器未打开应用，可复制对应的订阅地址。</p>
+        </div>
+      </div>
+
+      <div class="sub-primary-cta" id="sub-block-rocket">
+        <div class="sub-primary-cta-text">
+          <strong>Shadowrocket · iPhone / iPad / Mac</strong>
+          <p>依次导入订阅、安装规则。在「配置」页启用规则，首页全局路由选「配置」。</p>
+        </div>
+        <div class="sub-primary-actions">
+          <a class="button primary" id="btn-rocket">1. 导入节点订阅 ↗</a>
+          <a class="button secondary" id="btn-rocket-rules">2. 安装分流规则 ↗</a>
+        </div>
+      </div>
+
+      <p class="sub-group-title" id="sub-platforms-heading">桌面与移动客户端</p>
+      <div class="sub-platform-grid" id="sub-platform-grid">
+        <a class="sub-platform-link" id="btn-clash">
+          <strong>Clash / Mihomo ↗</strong>
+          <span>FlClash · Verge Rev</span>
+        </a>
+        <a class="sub-platform-link" id="btn-singbox">
+          <strong>Sing-box ↗</strong>
+          <span>SFA · SFM · Karing</span>
+        </a>
+        <a class="sub-platform-link" id="btn-hiddify">
+          <strong>Hiddify ↗</strong>
+          <span>通用节点订阅</span>
+        </a>
+      </div>
+
+      <p class="sub-group-title">手动复制链接</p>
+      <div class="sub-copy-list">
+        <div class="sub-copy-row" id="sub-copy-sub-row">
+          <div class="sub-copy-row-info">
+            <strong>通用订阅地址</strong>
+            <span>按客户端识别格式，无法识别时返回节点列表</span>
+          </div>
+          <button type="button" class="button secondary" id="btn-copy-sub">复制地址</button>
+        </div>
+        <div class="sub-copy-row" id="sub-copy-mihomo-row">
+          <div class="sub-copy-row-info">
+            <strong>Mihomo 专用订阅</strong>
+            <span>适用于 Clash Verge Rev / FlClash</span>
+          </div>
+          <button type="button" class="button secondary" id="btn-copy-mihomo">复制订阅</button>
+        </div>
+        <div class="sub-copy-row" id="sub-copy-singbox-row">
+          <div class="sub-copy-row-info">
+            <strong>Sing-box 专用订阅</strong>
+            <span>适用原生 Sing-box / SFA / SFM 客户端</span>
+          </div>
+          <button type="button" class="button secondary" id="btn-copy-singbox">复制订阅</button>
+        </div>
+        <div class="sub-copy-row" id="sub-copy-rules-row">
+          <div class="sub-copy-row-info">
+            <strong>Shadowrocket 远程分流规则</strong>
+            <span id="sub-rules-meta">在「配置」页添加并启用，后续可手动更新</span>
+          </div>
+          <button type="button" class="button secondary" id="btn-copy-rules">复制规则链接</button>
+        </div>
+        <div class="sub-copy-row" id="sub-copy-vless-row">
+          <div class="sub-copy-row-info">
+            <strong>VLESS 单节点链接</strong>
+            <span>兼容 v2rayN / v2rayNG 等，换机不会自动更新</span>
+          </div>
+          <button type="button" class="button secondary" id="btn-copy-vless">复制节点</button>
+        </div>
+      </div>
+
+      <details class="sub-alternatives" id="sub-alternatives" hidden>
+        <summary>连接异常时使用备用地址</summary>
+        <p>请先刷新原订阅并重新连接。若仍不可达，可复制下方备用链接另建配置对照；仅在确认公网 IP 时切换入口，凭据与分流规则保持不变。</p>
+        <div class="platform-btns">
+          <button type="button" class="button secondary" id="copy-alt-rocket">Shadowrocket · 原地址订阅</button>
+          <button type="button" class="button secondary" id="copy-alt-mihomo">Mihomo · IP 订阅</button>
+          <button type="button" class="button secondary" id="copy-alt-singbox">Sing-box · IP 订阅</button>
+          <button type="button" class="button secondary" id="copy-alt-vless" hidden>VLESS · 主节点 IP</button>
+        </div>
+      </details>
+      <textarea id="sub-manual-copy" aria-label="请手动复制此链接" rows="3" readonly spellcheck="false" hidden></textarea>
+      <p class="copy-status" id="sub-copy-status" role="status"></p>
+
+      <div class="sub-qr-switch" id="sub-qr-wrap">
+        <div class="tab-bar" role="group" aria-label="二维码类型">
+          <button type="button" class="tab-btn active" aria-pressed="true" data-qr-mode="sub" id="tab-qr-sub">Shadowrocket 订阅码</button>
+          <button type="button" class="tab-btn" aria-pressed="false" data-qr-mode="vless" id="tab-qr-vless">通用 VLESS 节点码</button>
+        </div>
+        <div class="qr-frame" id="sub-qr-frame"></div>
+      </div>
+    </section>
+
+    <section class="panel sub-guide-card">
+      <h2>连接步骤与故障自查</h2>
+      <ol class="sub-steps">
+        <li id="sub-step-rules"><strong>更新规则。</strong><span id="sub-step-rules-body">Shadowrocket 需单独更新并启用远程配置。Mihomo 与 Sing-box 的专用订阅已含分流，请检查规则集是否下载成功。</span></li>
+        <li><strong>验证连接。</strong>选主节点并实际打开网页。常规入口：<code id="sub-endpoint">—</code>。<span id="sub-rocket-guide" hidden>Shadowrocket 实际下发：<code id="sub-rocket-endpoint"></code>。</span></li>
+        <li><strong>排查超时。</strong>开启系统时间自动同步。服务器或地址变化后，刷新原订阅并重新连接。<span id="sub-ipv6-guide" hidden>「· IPv6」可用于对照测试，需要网络支持 IPv6<span id="sub-ipv6-rocket-tip">，且 Shadowrocket 配置中启用 <code>ipv6 = true</code></span>。</span></li>
+      </ol>
+    </section>
+  </main>
+  <footer class="entry-footer">
+    <span id="sub-support-note" hidden></span>
+    <span>本页面包含个人专属连接凭据，请勿向他人转发</span>
+  </footer>
+  <script id="sub-data" type="application/json">__SUB_DATA__</script>
+</body>
+</html>

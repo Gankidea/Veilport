@@ -1,0 +1,1279 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software" data-radius="round">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="description" content="Veilport · 多主机节点管理、三端订阅分发与流量监测控制台。">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230066cc'/%3E%3Cpath d='M9 10l7 12.5L23 10' fill='none' stroke='%23ffffff' stroke-width='2.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='9.5' r='1.7' fill='%23ffffff'/%3E%3C/svg%3E">
+  <title>Veilport · 节点控制台</title>
+  <script src="/home-theme.js"></script>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/qrcode.js"></script>
+  <script defer src="/theme-controls.js"></script>
+  <script defer src="/ui-core.js"></script>
+  <script defer src="/ui-usage.js"></script>
+  <script defer src="/ui-views.js"></script>
+  <script defer src="/ui-migration.js"></script>
+  <script defer src="/ui-prefs.js"></script>
+  <script defer src="/ui.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">跳至主要内容</a>
+<aside class="sidebar">
+  <a class="brand" href="/"><span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></svg></span><span>节点控制台</span></a>
+  <nav aria-label="主导航">
+    <button type="button" class="nav-item selected" data-view="overview" aria-current="page"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5h2.2l1.6-3.5 2 6 1.5-2.5h1.7"/></svg></span>运行概览</button>
+    <button type="button" class="nav-item" data-view="users"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M18 17h2"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="16" cy="17" r="2"/></svg></span>配置与分发</button>
+    <button type="button" class="nav-item" data-view="hosts"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></svg></span>主机管理</button>
+    <button type="button" class="nav-item" data-view="migration"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 8h11l-3-3M17 16H6l3 3"/></svg></span>备份与迁移</button>
+    <button type="button" class="nav-item" data-view="settings"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.5C8 19.2 5 15.5 5 11V6l7-3Z"/><path d="M9.5 12l1.8 1.8L15 10"/></svg></span>系统与安全</button>
+  </nav>
+  <div class="sidebar-note">
+    <span class="sidebar-note-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+    <span class="local-only">面板仅本机可访问</span>
+    <span class="hosted-only">HTTPS 远程管理</span>
+  </div>
+</aside>
+<div class="workspace">
+  <header class="toolbar">
+    <span class="toolbar-label">我的网络<span class="slash">/</span><span id="breadcrumb">运行概览</span></span>
+    <div class="toolbar-actions">
+      <span class="site-host-label"><span class="tiny-dot" id="host-dot"></span><span class="site-host-caption">网站服务器</span><strong id="site-server-name">—</strong></span>
+      <div class="theme-switcher" role="group" aria-label="配色主题" data-theme-switcher>
+        <button type="button" class="theme-opt" data-theme-value="light" aria-pressed="false" aria-label="浅色主题" title="浅色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg></button>
+        <button type="button" class="theme-opt" data-theme-value="dark" aria-pressed="false" aria-label="深色主题" title="深色主题"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.5A8.5 8.5 0 0 1 9.5 3.6a8.5 8.5 0 1 0 10.9 10.9Z"/></svg></button>
+        <button type="button" class="theme-opt is-active" data-theme-value="system" aria-pressed="true" aria-label="跟随系统" title="跟随系统"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+      </div>
+      <button type="button" class="text-button hosted-only" id="logout">退出登录</button>
+    </div>
+  </header>
+  <main id="main" data-active-view="overview">
+    <div class="page-title">
+      <h1 id="page-title">运行概览</h1>
+      <div class="page-title-actions">
+        <div class="seg-control auto-refresh-control" id="overview-auto-refresh-wrap">
+          <span class="seg-control-label">自动刷新</span>
+          <div class="seg-group" id="overview-auto-refresh" role="group" aria-label="自动刷新间隔" data-value="0">
+            <button type="button" class="seg-btn active" data-refresh-sec="0" aria-pressed="true" title="关闭自动刷新">关</button>
+            <button type="button" class="seg-btn" data-refresh-sec="30" aria-pressed="false" title="每 30 秒自动刷新">30s</button>
+            <button type="button" class="seg-btn" data-refresh-sec="60" aria-pressed="false" title="每 60 秒自动刷新">60s</button>
+            <button type="button" class="seg-btn" data-refresh-sec="300" aria-pressed="false" title="每 5 分钟自动刷新">5m</button>
+          </div>
+        </div>
+        <button type="button" class="button secondary" id="refresh"><svg class="btn-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>刷新状态</button>
+      </div>
+    </div>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <section id="view-overview" class="view">
+      <p id="overview-auto-status" class="auto-refresh-status" role="status"></p>
+      <article class="panel host-context-bar" aria-label="当前查看主机">
+        <div class="host-context-main">
+          <div class="host-context-icon" id="overview-host-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg>
+          </div>
+          <div class="host-context-info">
+            <div class="host-context-kicker">
+              <span class="overline">当前主机</span>
+              <span id="overview-host-role" class="pill neutral" hidden></span>
+            </div>
+            <div class="host-context-title">
+              <strong id="overview-host-name" class="host-context-name">读取主机中…</strong>
+              <span id="overview-host-meta" class="host-context-meta"></span>
+            </div>
+          </div>
+        </div>
+        <div class="host-context-switch" id="overview-host-switch" hidden>
+          <label for="overview-host-select" class="host-switch-label">切换主机</label>
+          <select id="overview-host-select" class="context-host-select" aria-label="切换查看的主机" hidden></select>
+        </div>
+      </article>
+
+      <div class="overview-grid">
+        <article class="connection-panel panel">
+          <div class="panel-top">
+            <span class="overline">代理服务</span>
+            <div class="pill-group">
+              <span id="cert-pill" class="pill neutral" hidden>证书检查中</span>
+              <span id="state-pill" class="pill neutral">正在连接</span>
+            </div>
+          </div>
+          <div class="connection-heading">
+            <div class="connection-icon" id="connection-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M13 24a11 11 0 0 1 19-8M35 24a11 11 0 0 1-19 8M32 8v8h-8M16 40v-8h8"/></svg></div>
+            <div><h2 id="node-title">正在读取节点状态</h2><p id="node-detail">正在获取节点运行状态</p></div>
+          </div>
+          <div class="connection-route" aria-label="连接路径">
+            <div class="route-stop"><span class="route-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2.5"/><path d="M11 18h2"/></svg></span><strong>客户端</strong></div>
+            <div class="route-line" aria-hidden="true"><i></i></div>
+            <div class="route-stop"><span class="route-symbol globe" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg></span><strong id="route-node">VPS 节点</strong><small id="route-endpoint">等待连接</small></div>
+            <div class="route-line" aria-hidden="true"><i></i></div>
+            <div class="route-stop"><span class="route-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></svg></span><strong>互联网</strong></div>
+          </div>
+          <div class="connection-bottom">
+            <span id="protocol-label">配置保存于目标主机</span>
+            <button type="button" class="button primary" id="deploy">一键部署节点</button>
+            <button type="button" class="button primary" id="overview-share" hidden>选择并导入配置<span aria-hidden="true">↗</span></button>
+          </div>
+        </article>
+        <article class="panel quick-panel">
+          <div class="panel-top"><span class="overline">连接检查</span><span aria-hidden="true" class="quiet-icon"><svg viewBox="0 0 24 24"><path d="M4 12h4l2.5-6 3 12 2.5-6H20"/></svg></span></div>
+          <h2>代理连通性</h2>
+          <div id="probe-result" class="probe-result"><span class="probe-empty">尚未测试</span><small>手机网络与晚高峰需分别验证</small></div>
+          <button type="button" class="button secondary full" id="test-link">测试链路<span aria-hidden="true">→</span></button>
+        </article>
+      </div>
+
+      <div class="metrics metrics-four">
+        <article class="panel metric"><span class="overline">主机内存</span><div><strong id="memory-value">—</strong><span id="memory-total"></span></div><progress id="memory-bar" max="100" value="0" aria-label="内存使用比例"></progress></article>
+        <article class="panel metric"><span class="overline">磁盘空间</span><div><strong id="disk-value">—</strong><span id="disk-total"></span></div><progress id="disk-bar" max="100" value="0" aria-label="磁盘使用比例"></progress></article>
+        <article class="panel metric"><span class="overline">已启用配置</span><div><strong id="user-count">—</strong><span>份</span></div></article>
+        <article class="panel metric"><span class="overline">历史总流量</span><div><strong id="traffic-total">—</strong></div><span id="traffic-detail" class="metric-sub">未开启监测</span><button type="button" class="text-button metric-link" id="goto-users-monitor">查看用量趋势与配置 →</button></article>
+      </div>
+
+      <article class="panel infra-panel" id="infra-panel" hidden>
+        <div class="section-heading">
+          <div>
+            <h2>基础服务与密码库</h2>
+            <p id="infra-subtitle">基础设施容器、密码库证书与定时任务状态</p>
+          </div>
+          <span class="pill neutral" id="infra-pill">读取中</span>
+        </div>
+        <div class="infra-grid">
+          <div class="infra-item"><span class="overline">反代与接入模式</span><strong id="infra-mode-state">—</strong><small id="infra-mode-detail"></small></div>
+          <div class="infra-item"><span class="overline">Vaultwarden</span><strong id="infra-vault-state">—</strong><small id="infra-vault-detail"></small></div>
+          <div class="infra-item"><span class="overline">密码库证书</span><strong id="infra-vault-cert">—</strong><small id="infra-vault-domain"></small></div>
+          <div class="infra-item"><span class="overline">定时任务</span><strong id="infra-timers-state">—</strong><small id="infra-timers-detail"></small></div>
+        </div>
+        <div class="infra-extra-list" id="infra-apps-list" hidden></div>
+      </article>
+
+      <article class="panel speed-panel">
+        <div class="section-heading">
+          <div>
+            <h2>网速与线路</h2>
+            <p class="local-only">本机测速可按 IPv4 / IPv6 分项对照；先核对出口归属，出口不符会立即中止且不记入历史。手机测速单独记录。</p>
+            <p class="hosted-only">服务器测速仅反映 VPS 出口链路，可按 IPv4 / IPv6 分项核对，不代表手机/电脑实际体验；出口不符即停且不写历史。</p>
+          </div>
+          <span class="pill neutral" id="network-cc">读取网络参数</span>
+        </div>
+        <div class="speed-metrics">
+          <div><span>并行下载</span><strong id="speed-download">—</strong><small>Mbps · 4 条连接</small></div>
+          <div><span>上传</span><strong id="speed-upload">—</strong><small>Mbps · 单连接</small></div>
+          <div><span>TCP 连接耗时</span><strong id="speed-connect">—</strong><small id="speed-connect-label">ms · 三次中位数</small></div>
+        </div>
+        <p id="speed-detail" class="speed-detail">尚未测速。单次约传输 22 MB；短样本用于比较，不代表峰值带宽。</p>
+        <p id="speed-dual-compare" class="speed-guide" hidden></p>
+        <div class="speed-actions">
+          <select id="speed-stack" class="speed-stack-select" aria-label="测速入口地址族" hidden>
+            <option value="ipv4">IPv4 主入口</option>
+            <option value="ipv6">IPv6 入口</option>
+            <option value="dual">IPv4 + IPv6 双栈对照</option>
+          </select>
+          <button type="button" class="button secondary" id="measure-speed"><span class="local-only">测本机代理速度</span><span class="hosted-only">测服务器代理速度</span></button>
+          <a class="button secondary" href="https://www.speedtest.net/zh-Hans" target="_blank" rel="noopener noreferrer">打开 Ookla Speedtest ↗</a>
+          <button type="button" class="text-button" id="optimize">启用 BBR 优化</button>
+          <button type="button" class="text-button" id="revert-network" hidden>恢复原参数</button>
+        </div>
+        <p class="speed-guide">移动端测速请使用 Ookla Speedtest（开启全局代理并核对出口 IP），与上方记录分开统计，测试完成后请切回配置模式。</p>
+        <div class="speed-history" id="speed-history"></div>
+        <p class="speed-guide" id="phone-measurement" hidden></p>
+      </article>
+
+      <article class="panel diag-panel">
+        <div class="section-heading">
+          <div><h2>诊断与维护</h2><p id="os-label">系统信息读取中</p></div>
+          <span class="pill neutral" id="uptime-pill">运行时间 —</span>
+        </div>
+        <div class="diag-actions">
+          <button type="button" class="button secondary" id="check-tls">检查 TLS 伪装域名</button>
+          <button type="button" class="button secondary" id="view-logs">查看脱敏运行日志</button>
+          <button type="button" class="text-button danger" id="restart-service">重启代理服务</button>
+        </div>
+        <div id="diag-log-toolbar" class="diag-log-toolbar" hidden>
+          <div class="diag-log-row">
+            <div class="seg-control">
+              <span class="seg-control-label">行数</span>
+              <div class="seg-group" id="log-lines-group" role="group" aria-label="日志读取行数">
+                <button type="button" class="seg-btn active" data-log-lines="50" aria-pressed="true">50 行</button>
+                <button type="button" class="seg-btn" data-log-lines="100" aria-pressed="false">100 行</button>
+                <button type="button" class="seg-btn" data-log-lines="200" aria-pressed="false">200 行</button>
+              </div>
+            </div>
+            <div class="seg-control">
+              <span class="seg-control-label">级别</span>
+              <div class="seg-group" id="log-level-group" role="group" aria-label="日志级别过滤">
+                <button type="button" class="seg-btn active" data-log-level="all" aria-pressed="true">全部</button>
+                <button type="button" class="seg-btn" data-log-level="warn" aria-pressed="false">警告及以上</button>
+                <button type="button" class="seg-btn" data-log-level="error" aria-pressed="false">仅错误</button>
+              </div>
+            </div>
+          </div>
+          <div class="diag-log-row diag-log-search-row">
+            <label class="diag-log-search"><span class="sr-only">日志关键词筛选</span><input id="log-keyword-input" type="search" maxlength="64" placeholder="关键词筛选（纯内存安全匹配）" autocomplete="off" spellcheck="false"></label>
+            <div class="diag-log-btns">
+              <button type="button" class="button secondary" id="log-apply-btn">筛选</button>
+              <button type="button" class="text-button" id="log-clear-btn">清空</button>
+              <button type="button" class="text-button" id="log-copy-btn">复制日志</button>
+            </div>
+          </div>
+          <p id="diag-log-meta" class="diag-log-meta" role="status"></p>
+        </div>
+        <pre id="diag-output" class="diag-output" hidden></pre>
+      </article>
+      <div class="bottom-caption"><span id="updated-time"></span></div>
+    </section>
+
+    <section id="view-users" class="view" hidden>
+      <article class="panel" id="users-list-panel">
+        <div class="section-heading"><div><h2>独立配置列表</h2>
+          <p class="hosted-only">切换 VPS 后请刷新订阅。旧节点仍可连接，停用或删除时会一并核对受管副本。</p>
+          <p class="local-only">管理当前主机节点配置；各配置的公网订阅 VPS 可在公网控制台分别调整。</p>
+        </div><span class="pill neutral" id="users-badge">读取中</span></div>
+        <div class="default-sub-bar hosted-only">
+          <label for="subscription-target">全站默认订阅 VPS</label>
+          <select id="subscription-target" aria-label="全站默认订阅 VPS"></select>
+          <button type="button" class="button secondary" id="publish-subscription">保存默认</button>
+          <small id="subscription-source-summary" role="status"></small>
+        </div>
+        <p id="configuration-source" class="subtitle" role="status" hidden></p>
+        <div id="users-list" class="users-list"></div>
+        <form id="user-form" class="user-add-form">
+          <label>配置名称<input name="name" placeholder="例如：主力手机 / 平板设备" required maxlength="40" autocomplete="off"></label>
+          <label>备注（可选）<input name="note" placeholder="例如：中国移动 5G / 主力机" maxlength="80" autocomplete="off"></label>
+          <label>流量配额（GB，0 表示不限）<input name="quota_gb" type="number" min="0" max="100000" step="1" value="0"></label>
+          <label>到期日期（可选）<input name="expires_date" type="date"></label>
+          <label>在线 IP 提醒上限（0 为不限）<input name="max_online_ips" type="number" min="0" max="20" step="1" value="0"></label>
+          <label class="checkbox-label"><input type="checkbox" name="monitor" checked><span>计入用量与在线监测</span></label>
+          <button class="button primary" type="submit">新建配置</button>
+        </form>
+      </article>
+
+      <article class="panel usage-dashboard" id="usage-dashboard">
+        <div class="section-heading usage-head">
+          <div>
+            <h2>历史总用量与近期趋势 <span id="usage-online" class="pill"></span></h2>
+            <p id="usage-window-note">按东八区（CST）统计，后台每 10 分钟自动采样一次</p>
+          </div>
+          <div class="usage-controls">
+            <div class="seg-group" role="group" aria-label="时间范围切换">
+              <button type="button" class="seg-btn active" data-usage-range="24h" aria-pressed="true">近 24 小时</button>
+              <button type="button" class="seg-btn" data-usage-range="14d" aria-pressed="false">近 14 天</button>
+              <button type="button" class="seg-btn" data-usage-range="selected" aria-pressed="false">所选日期范围</button>
+            </div>
+            <select id="usage-host-filter" class="hosted-only" aria-label="筛选 VPS"><option value="all">全部 VPS 汇总</option></select>
+            <select id="usage-user-filter" aria-label="筛选配置"><option value="all">全部配置汇总</option></select>
+          </div>
+        </div>
+
+        <div class="usage-controls usage-date-bar"><label class="inline-control"><span class="control-label">日期范围</span><select id="usage-date-preset"><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="365">全部 365 天</option><option value="month">本月</option><option value="previous">上月</option><option value="custom">自定义</option></select></label><span class="usage-date-inputs"><input type="date" id="usage-start-date" aria-label="起始日期"><span class="date-sep">至</span><input type="date" id="usage-end-date" aria-label="结束日期"></span><div class="seg-control usage-unit-control"><span class="seg-control-label">单位</span><div class="seg-group" id="usage-unit-select" role="group" aria-label="流量显示单位" data-value="auto"><button type="button" class="seg-btn active" data-traffic-unit="auto" aria-pressed="true" title="自动按 GB/MB 显示">自动</button><button type="button" class="seg-btn" data-traffic-unit="gib" aria-pressed="false" title="固定 GiB（1024 进制）">GiB</button><button type="button" class="seg-btn" data-traffic-unit="gb" aria-pressed="false" title="固定 GB（1000 进制）">GB</button></div></div><button type="button" class="button secondary" id="usage-export-csv">导出 CSV</button></div>
+
+        <div id="usage-billing-card" class="usage-billing-card" hidden></div>
+
+        <div id="usage-scope-status" class="usage-scope-status" role="status" hidden>
+          <span id="usage-scope-status-text"></span>
+          <button type="button" class="text-button" id="usage-goto-hosts" hidden>前往主机管理设置</button>
+        </div>
+
+        <div class="usage-kpis">
+          <div class="kpi-card"><span class="overline">历史总用量</span><strong id="kpi-all-total">0 MB</strong><small id="kpi-all-sub">↑ 0 MB · ↓ 0 MB</small></div>
+          <div class="kpi-card"><span class="overline">今日用量 (CST)</span><strong id="kpi-today-total">0 MB</strong><small id="kpi-today-sub">↑ 0 MB · ↓ 0 MB</small></div>
+          <div class="kpi-card"><span class="overline">近 24 小时</span><strong id="kpi-24h-total">0 MB</strong><small id="kpi-24h-sub">↑ 0 MB · ↓ 0 MB</small></div>
+          <div class="kpi-card"><span class="overline">近 30 天</span><strong id="kpi-30d-total">—</strong><small id="kpi-30d-sub"></small></div>
+          <div class="kpi-card"><span class="overline" id="kpi-range-label">近 7 天</span><strong id="kpi-7d-total">0 MB</strong><small id="kpi-7d-sub">当前在线 0 设备</small></div>
+        </div>
+
+        <div class="usage-chart-header">
+          <span id="usage-chart-detail" aria-live="polite">将鼠标悬停或点击柱条查看时段明细</span>
+          <span class="usage-legend"><i><b class="leg-down"></b>下载</i><i><b class="leg-up"></b>上传</i></span>
+        </div>
+        <div id="usage-chart" class="usage-chart" role="img" aria-label="历史与近期流量趋势图"></div>
+
+        <div id="usage-breakdown" class="usage-breakdown"></div>
+      </article>
+    </section>
+
+    <section id="view-hosts" class="view" hidden>
+      <div class="host-workspace-bar" id="host-workspace-nav">
+        <nav class="host-workspace-nav" aria-label="主机管理">
+          <button type="button" data-host-pane="inventory" aria-pressed="true" aria-controls="host-inventory">受管主机</button>
+          <button type="button" data-host-pane="enroll" aria-pressed="false" aria-controls="host-enrollment">接入 VPS</button>
+        </nav>
+        <span class="host-scope local-only">本地面板</span><span class="host-scope hosted-only">公网面板</span>
+      </div>
+      <section id="host-inventory" data-host-panel="inventory">
+        <div class="panel host-register">
+          <header class="host-section-head">
+            <div><h2>主机清单 <span id="host-count" class="host-count"></span></h2>
+              <p class="local-only">SSH 密钥与主机清单仅保存于本地管理终端</p>
+              <p class="hosted-only">仅展示网站本机及已授权给公网控制台的受管 VPS</p></div>
+            <button type="button" class="button secondary" id="add-host">接入 VPS</button>
+          </header>
+          <div id="hosts-list" class="hosts-list" aria-live="polite"></div>
+          <div id="empty-hosts" class="host-empty" hidden>当前暂无已接入主机。请先接入一台 VPS，以部署节点或管理现有服务。</div>
+        </div>
+        <section id="host-recovery" class="panel host-recovery" hidden>
+          <header class="host-section-head"><div><h2>待处理的接入</h2><p>连接中断时，面板会保留专用密钥，以便重连或核对授权后清理。</p></div></header>
+          <div id="pending-hosts"></div>
+        </section>
+      </section>
+
+      <section id="host-enrollment" data-host-panel="enroll" data-guide-version="automation-20261201-guided-enroll" hidden>
+        <article class="panel host-onboarding">
+          <header class="host-section-head">
+            <div><h2 id="enrollment-title">接入 VPS</h2><p id="enrollment-purpose"></p></div>
+          </header>
+          <ol class="enroll-wizard-steps" aria-label="接入步骤">
+            <li data-wizard-step="prepare" aria-current="step"><button type="button" class="wizard-step-btn" data-wizard-jump="prepare"><span>1</span>准备</button></li>
+            <li data-wizard-step="connect"><button type="button" class="wizard-step-btn" data-wizard-jump="connect"><span>2</span><em class="local-only">填写并接入</em><em class="hosted-only">本机接入 / 网站诊断</em></button></li>
+            <li data-wizard-step="followup"><button type="button" class="wizard-step-btn" data-wizard-jump="followup"><span>3</span><em class="local-only">部署与验证</em><em class="hosted-only">核对已授权 VPS</em></button></li>
+          </ol>
+          <button id="retry-enrollment-sites" class="button secondary local-only" type="button" hidden>重新检测网站</button>
+
+          <div data-enroll-step="prepare">
+            <h3 class="enroll-step-title">第一步 · 准备</h3>
+            <p class="enroll-step-help">管理电脑负责发起新机首次 SSH 连接与指纹核对；大多数 VPS 默认仅允许公钥登录，推荐在本机生成公钥并在开通时预置（或使用已有私钥）。</p>
+            <div class="guide-platform-switch" role="group" aria-label="本地管理系统">
+              <button type="button" data-guide-system="mac" aria-pressed="true">macOS</button>
+              <button type="button" data-guide-system="windows" aria-pressed="false">Windows</button>
+              <button type="button" data-guide-system="linux" aria-pressed="false">Linux</button>
+            </div>
+            <div class="guide-system-note" data-system-content="mac"><strong>macOS</strong><p>Python 3.10+ 后双击 <code>启动面板.command</code>，支持公钥或初始 SSH 密码自动装钥。</p></div>
+            <div class="guide-system-note" data-system-content="windows" hidden><strong>Windows</strong><p>确认 Python 3.10+ 与 OpenSSH 后双击 <code>启动面板.bat</code>，使用已授权密钥接入。</p></div>
+            <div class="guide-system-note" data-system-content="linux" hidden><strong>Linux</strong><p>准备 Python 3.10+、OpenSSH、curl 与 OpenSSL（WSL 选此项），支持公钥或初始密码。</p></div>
+            <div class="hosted-only hosted-local-recommend">
+              <p><strong>请在管理终端启动本地面板接入新机：</strong>新机系统密码、私钥与首次 SSH 连接仅在本地管理终端处理。请在终端执行下方命令启动本地面板（或运行根目录 <code>启动面板.command</code> / <code>启动面板.bat</code>）：</p>
+              <div class="fingerprint-command"><code id="guide-start-command"></code><button type="button" class="text-button" data-copy-guide-command="guide-start-command" data-copy-status="guide-start-copy-status">复制启动命令</button></div>
+              <p id="guide-start-copy-status" class="parse-status" role="status" hidden></p>
+            </div>
+            <ul class="enroll-checklist">
+              <li>准备 VPS 公网 IPv4、SSH 端口（默认 22）、用户名（需 root）及私钥或初始密码。</li>
+              <li>仅用于分流/订阅的 VPS 接入并部署节点即可直接使用，无需部署网站。</li>
+            </ul>
+            <div class="enroll-terminal-option local-only">
+              <p><strong>接入方式：</strong>① <button type="button" class="button secondary" id="open-web-terminal">网页内终端向导</button>　② 根目录运行 <code>接入VPS.command</code> / <code>接入VPS.bat</code>　③ 点击「下一步」使用分步表单。</p>
+            </div>
+            <div class="form-footer wizard-step-footer">
+              <button type="button" class="button secondary hosted-only" id="wizard-hosted-diag">使用公网已有授权诊断</button>
+              <button type="button" class="button primary" id="wizard-to-connect"><span class="local-only">下一步：填写接入信息</span><span class="hosted-only">下一步：查看本机命令与网站诊断</span></button>
+            </div>
+          </div>
+
+          <div data-enroll-step="connect" hidden>
+            <h3 class="enroll-step-title"><span class="local-only">第二步 · 填写并接入</span><span class="hosted-only">第二步 · 诊断已授权主机</span></h3>
+            <p class="enroll-step-help local-only">默认推荐使用「公钥接入」（预置公钥或指定现有私钥路径）；仅在主机允许密码认证时切换至「初始密码接入」。</p>
+            <div id="hosted-enroll-panel" class="hosted-only hosted-enroll-panel">
+              <p><strong>安全界限：</strong>公网面板只使用管理电脑此前授予的独立受限权限，不接收新机密码、私钥或未授权主机的首次连接。如需接入全新 VPS，请返回上一步，在管理电脑启动本地面板，完成接入并授权。</p>
+              <div class="hosted-diag-box">
+                <label>选择网站已授权的 VPS 进行只读检查或诊断
+                  <select id="hosted-diag-host"><option value="">正在读取已授权主机…</option></select>
+                </label>
+                <div class="diag-actions">
+                  <button type="button" class="button secondary" id="hosted-diag-status">读取节点状态</button>
+                  <button type="button" class="button secondary" id="hosted-diag-probe">验证节点出口</button>
+                </div>
+                <pre id="hosted-diag-output" class="diag-output" hidden></pre>
+              </div>
+            </div>
+            <form id="host-form" class="host-connect-form" method="post">
+              <div class="guide-platform-switch enrollment-modes" role="group" aria-label="SSH 接入方式">
+                <button type="button" data-auth-mode="key" aria-pressed="true">公钥接入（推荐）</button>
+                <button type="button" data-auth-mode="password" aria-pressed="false">初始密码接入</button>
+              </div>
+              <p id="windows-enrollment-note" class="host-platform-note" hidden>Windows 本机用已授权密钥。新 VPS 可在开通时先预置公钥。</p>
+              <details class="enrollment-import" open>
+                <summary>粘贴主机开通信息（自动解析）</summary>
+                <label class="sr-only" for="vps-paste-input">商家开通信息</label>
+                <textarea id="vps-paste-input" rows="3" spellcheck="false" placeholder="可识别 SSH 地址、端口、用户名、密码和指纹"></textarea>
+                <div class="parser-actions">
+                  <button type="button" class="button secondary" id="parse-host-btn">识别并填入</button>
+                  <button type="button" class="text-button" id="clear-parse-btn">清空</button>
+                  <span id="parse-status" class="parse-status" role="status"></span>
+                </div>
+              </details>
+              <div class="host-form-fields">
+                <label>SSH 地址<input name="host" required spellcheck="false" placeholder="例如 203.0.113.10">
+                  <small>IP 或域名</small></label>
+                <div id="host-password-panel" hidden>
+                  <label>初始 SSH 密码<input name="password" type="password" autocomplete="new-password" required disabled placeholder="商家提供的系统密码">
+                    <small>首次装钥时使用，面板不保存。</small></label>
+                </div>
+                <div id="host-key-panel">
+                  <label>已授权私钥的完整路径<input name="identity" placeholder="输入本机私钥路径" spellcheck="false" required>
+                    <small>填写本地管理终端上的私钥文件路径。</small></label>
+                  <div class="enrollment-generate">
+                    <p class="host-platform-note">若 VPS 已预置公钥，请填写对应私钥路径；尚未准备密钥时，可在此生成专用密钥对。</p>
+                    <button type="button" class="text-button" id="generate-host-key">为新 VPS 生成密钥</button>
+                    <button type="button" class="text-button" id="open-key-terminal-guide">各系统终端步骤</button>
+                    <div id="generated-host-key" hidden>
+                      <label>公钥<textarea id="generated-host-public" rows="2" readonly spellcheck="false"></textarea>
+                        <small>在开通设置中预置公钥。已开通时，使用商家的 SSH Key 设置为现有实例添加公钥（如支持）。预置后从本机 SSH 连接。</small></label>
+                      <button type="button" class="text-button" id="copy-host-public">复制公钥</button>
+                      <span id="copy-host-public-status" role="status"></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <details class="enrollment-advanced" id="host-advanced">
+                <summary>名称和 SSH 参数 <small id="host-advanced-summary">root / 22</small></summary>
+                <div class="form-grid">
+                  <label class="enrollment-wide">主机名称<input name="name" maxlength="80" placeholder="留空自动命名"></label>
+                  <label>SSH 端口<input name="port" type="number" required value="22" min="1" max="65535"></label>
+                  <label>SSH 用户<input name="user" required value="root" autocomplete="off"><small>安装和管理需要 root 权限。</small></label>
+                </div>
+              </details>
+              <fieldset class="enrollment-fingerprint">
+                <legend>确认服务器指纹</legend>
+                <div class="fingerprint-actions">
+                  <label class="sr-only" for="host-key-fingerprint">SSH 主机指纹</label>
+                  <input id="host-key-fingerprint" name="host_key_fingerprint" spellcheck="false" autocomplete="off" placeholder="获取或粘贴已核对的 SHA256 指纹">
+                  <button type="button" class="button secondary" id="scan-host-fingerprint">获取 SSH 指纹</button>
+                </div>
+                <p id="host-fingerprint-status" role="status">扫描只读取主机公钥。</p>
+                <label id="host-first-trust" class="checkbox-label" hidden><input type="checkbox" id="confirm-host-fingerprint">我已核对地址，确认首次信任此指纹。单次扫描无法独立证明服务器身份。</label>
+                <details><summary>在终端查询指纹</summary><p>请在本地管理终端执行以下命令查询。</p>
+                  <div class="fingerprint-command"><code id="host-fingerprint-command">ssh-keyscan -T 8 -t ed25519 -p 22 203.0.113.10 | ssh-keygen -lf -</code><button type="button" class="text-button" id="copy-host-fingerprint">复制命令</button><span class="sr-only" id="host-fingerprint-copy-status" role="status"></span></div></details>
+              </fieldset>
+              <details id="enrollment-grant" class="enrollment-advanced" hidden>
+                <summary>同时授权给公网面板（可选）</summary>
+                <label>选择已经部署控制台的主机
+                  <select id="enrollment-grant-panel"><option value="">仅接入本地面板</option></select>
+                  <small id="enrollment-grant-note">先保存本地连接，再验证网站独立授权。网站授权仅限来源 IP，长期有效。</small>
+                </label>
+              </details>
+              <p id="host-form-error" class="host-form-error" role="alert" hidden></p>
+              <div id="host-key-next" class="host-handoff host-key-next" hidden>
+                <div>
+                  <strong>此 VPS 仅允许公钥登录</strong>
+                  <p>VPS 已预置公钥时，在本机使用对应私钥连接。还未预置时，在本机生成公钥，通过商家支持的 SSH Key 设置预置。已开通且没有可用私钥或公钥注入功能时，首次接入会停在这里。</p>
+                </div>
+                <button type="button" class="text-button" id="continue-with-key">切换到密钥接入</button>
+              </div>
+              <div class="form-footer host-form-footer">
+                <p>管理私钥仅留存于本地终端。</p>
+                <button class="button primary" id="connect-host" type="submit">验证密钥并接入</button>
+              </div>
+            </form>
+            <div class="form-footer wizard-step-footer">
+              <button type="button" class="text-button" id="wizard-back-prepare">上一步</button>
+              <button type="button" class="button primary hosted-only" id="wizard-to-followup">下一步：核对已授权 VPS</button>
+              <button type="button" class="button secondary local-only" id="wizard-to-followup-local" hidden>查看部署与验证</button>
+            </div>
+            <details class="enrollment-advanced" id="guide-key-terminal-wrap">
+              <summary>手动在终端生成或验证 SSH 密钥（展开命令）</summary>
+              <section id="guide-key-terminal" class="guide-key-terminal" aria-labelledby="guide-key-route">
+                <h3 id="guide-key-route" tabindex="-1">VPS 仅允许公钥认证</h3>
+                <ol class="guide-key-steps">
+                  <li><strong>在本地管理终端生成公钥</strong> 已预置公钥时，直接使用配套私钥；否则可点击「为新 VPS 生成密钥」自动生成并复制公钥，或在终端手动执行以下命令。
+                    <p id="guide-key-shell"></p>
+                    <div class="fingerprint-command"><code id="guide-key-command"></code><button type="button" class="text-button" data-copy-guide-command="guide-key-command">复制生成命令</button></div>
+                    <p>建议每台 VPS 使用独立密钥文件名；若修改示例中的 <code>vps_ed25519</code>，下方验证命令中的路径需同步调整。</p>
+                  </li>
+                  <li><strong>在服务商设置中预置公钥</strong> 创建 VPS 时在服务商「SSH Key」或首次启动配置中填入 <code>.pub</code> 公钥整行；已开通实例请确认服务商是否支持在线注入公钥。<p>若现有实例仅允许公钥认证，且无可用私钥或公钥注入入口，则无法通过 SSH 完成首次接入。</p></li>
+                  <li><strong>通过本地终端验证 SSH 连接</strong> 在本地面板选择「公钥接入（推荐）」，核对地址、端口与指纹后点击「验证密钥并接入」。如需命令行核验，可执行下方 SSH 命令完成登录与配置。
+                    <div class="fingerprint-command"><code id="guide-verify-command"></code><button type="button" class="text-button" data-copy-guide-command="guide-verify-command">复制验证命令</button></div>
+                    <p>首次连接出现主机指纹时请先核对；若私钥设有口令，请在终端按提示输入或提前通过 SSH agent 加载。</p>
+                  </li>
+                </ol>
+                <p id="guide-key-copy-status" role="status" hidden></p>
+              </section>
+            </details>
+          </div>
+
+          <div data-enroll-step="followup" hidden>
+            <h3 class="enroll-step-title"><span class="local-only">第三步 · 部署节点与验证</span><span class="hosted-only">第三步 · 核对已授权 VPS</span></h3>
+            <p class="enroll-step-help local-only">接入成功后，按下方按钮依次部署节点、验证出口。只作订阅的 VPS 验证出口即完成；首台建站需先确认域名已指向该机。</p>
+            <section id="enrollment-followup" class="local-only">
+              <p id="enrollment-progress" role="status"></p>
+              <p id="local-followup-empty" class="subtitle" hidden>尚未在本轮接入新 VPS。请先在第二步完成接入，或在「受管主机」中选择已有主机。</p>
+              <div class="form-footer wizard-step-footer">
+                <button type="button" class="text-button" id="wizard-back-connect-local">上一步</button>
+                <div class="diag-actions">
+                  <button type="button" class="button primary" id="enrollment-next"></button>
+                  <button type="button" class="button secondary" id="enrollment-another">接入下一台 VPS</button>
+                </div>
+              </div>
+            </section>
+            <section id="hosted-enroll-followup" class="hosted-only">
+              <p class="enroll-step-help">下方展示当前公网控制台可访问的主机与已授权节点 VPS。若刚在管理终端完成授权，请点击「刷新主机清单」，随后即可在「配置与分发」中为各配置单独指定该 VPS。</p>
+              <div id="hosted-authorized-list" class="hosted-authorized-list"></div>
+              <div class="form-footer wizard-step-footer">
+                <button type="button" class="text-button" id="wizard-back-connect">上一步</button>
+                <div class="diag-actions">
+                  <button type="button" class="button secondary" id="hosted-refresh-authorized">刷新主机清单</button>
+                  <button type="button" class="button secondary" id="hosted-back-inventory">返回主机列表</button>
+                  <button type="button" class="button primary" id="hosted-goto-users">前往配置与分发</button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div data-enroll-step="terminal" class="local-only" hidden>
+            <h3 class="enroll-step-title">网页内终端接入</h3>
+            <p class="enroll-step-help">点击「开始」启动接入向导，按步骤提示输入信息并按回车确认；密码输入过程不回显。</p>
+            <div class="web-terminal-layout">
+              <div class="web-terminal-main">
+                <div class="web-terminal-bar">
+                  <button type="button" class="button primary" id="web-term-start">开始</button>
+                  <button type="button" class="button secondary" id="web-term-stop" disabled>停止</button>
+                  <span id="web-term-status" role="status"></span>
+                </div>
+                <pre id="web-term-output" class="web-terminal-output" aria-live="polite"></pre>
+                <form id="web-term-input-form" class="web-terminal-input">
+                  <textarea id="web-term-input" rows="2" autocomplete="off" spellcheck="false" placeholder="输入或粘贴开通资料，回车发送，Shift + 回车换行" disabled></textarea>
+                  <input id="web-term-password" type="password" autocomplete="new-password" spellcheck="false" placeholder="输入系统密码后回车（不回显、不保存）" hidden disabled>
+                  <button type="submit" class="button secondary" id="web-term-send" disabled>发送</button>
+                </form>
+              </div>
+              <aside class="web-terminal-guide" id="web-term-guide" aria-live="polite">
+                <h4>当前步骤指引</h4>
+                <div id="web-term-guide-body"><p>点击「开始」启动接入向导。</p></div>
+              </aside>
+            </div>
+            <div class="form-footer"><button type="button" class="text-button" id="web-term-back">返回准备</button></div>
+          </div>
+        </article>
+      </section>
+
+    </section>
+
+    <section id="view-migration" class="view" hidden>
+      <article class="panel migration-panel hosted-only" id="hosted-migration-guide">
+        <div class="migration-card-head">
+          <h2>更换服务器</h2>
+          <div class="guide-platform-switch" role="group" aria-label="选择管理电脑系统"><button type="button" data-guide-system="mac" aria-pressed="true">macOS</button><button type="button" data-guide-system="windows" aria-pressed="false">Windows</button><button type="button" data-guide-system="linux" aria-pressed="false">Linux</button></div>
+        </div>
+        <p>将网站服务与配置迁移至新服务器。节点 VPS 可多台并行，仅网站服务器需要整站替换；迁移保留现有配置、TLS 证书与订阅链接，旧服务器在正式切换前维持运行。</p>
+        <div class="hosted-local-recommend">
+          <p><strong>请在管理终端运行本地面板完成整站迁移</strong>：迁移需读取本机私钥原件与离机备份口令，并避免源服务器重启或断连导致中断，因此不通过公网网页直接发起。</p>
+          <p>在管理终端运行项目根目录的 <code>启动面板.command</code>（Windows 运行 <code>启动面板.bat</code>），或在终端执行下方启动命令：</p>
+          <div class="fingerprint-command"><code id="migration-local-command"></code><button type="button" class="text-button" data-copy-guide-command="migration-local-command" data-copy-status="migration-guide-copy-status">复制启动命令</button></div>
+          <p id="migration-guide-copy-status" class="parse-status" role="status" hidden></p>
+        </div>
+        <ol class="enroll-checklist">
+          <li><strong>启动本地面板</strong>：打开管理电脑本地面板，进入「备份与迁移」。</li>
+          <li><strong>核验目标机</strong>：选择未部署网站的 Debian 12 / 13 主机，符合条件的双用途节点可一键直接升级。源站有独立 IPv6 入口时，新机须支持公网 IPv6。迁移会核对路由调优服务和订阅授权。</li>
+          <li><strong>停在确认切换</strong>：全部核验通过后测试站保持运行，生产 DNS 与订阅来源的切换需单独确认。</li>
+        </ol>
+      </article>
+
+      <article class="panel migration-panel local-only">
+        <h2>更换服务器</h2>
+        <p>迁移网站、节点配置与证书，旧站在确认切换前继续运行。源站有独立 IPv6 入口时，目标机须有唯一稳定的公网 IPv6。源站启用的路由调优服务会随站迁移并复验。</p>
+        <div id="pending-handover" class="migration-progress-card" hidden>
+          <p role="status"></p>
+          <button class="button secondary" type="button">复验解析并继续交接</button>
+        </div>
+        <div class="migration-path">
+          <div><small>当前网站服务器（自动识别）</small><strong id="migration-source">—</strong></div>
+          <span class="migration-arrow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          <label>目标服务器<select id="migration-target"><option value="">先添加另一台 VPS</option></select></label>
+        </div>
+        <ol id="website-migration-steps" class="migration-stepper">
+          <li data-mig-step="select"><span>1</span><em>选择源与目标</em></li>
+          <li data-mig-step="backup"><span>2</span><em>加密离机备份</em></li>
+          <li data-mig-step="isolation"><span>3</span><em>隔离恢复预演</em></li>
+          <li data-mig-step="restore"><span>4</span><em>持久部署测试站</em></li>
+          <li data-mig-step="verify"><span>5</span><em>全项服务核验</em></li>
+          <li data-mig-step="cutover"><span>6</span><em>DNS 切换与整站交接</em></li>
+        </ol>
+        <div class="form-footer">
+          <p id="migration-action-hint">请先在上方选择目标服务器（如尚未接入新机，请先在「主机管理」添加 VPS）。</p>
+          <div class="form-footer-actions">
+            <button type="button" class="button secondary" id="website-migration-refresh" disabled>读取迁移进度</button>
+            <button type="button" class="button primary" id="website-migration" disabled>开始整站迁移向导</button>
+          </div>
+        </div>
+        <div id="website-migration-result" class="migration-progress-card" role="status" hidden></div>
+      </article>
+
+      <article id="dnspod-config-panel" class="panel local-only">
+        <div class="dnspod-head">
+          <h2>DNSPod 全自动 DNS 切换（仅存本机）</h2>
+          <span id="dnspod-status-pill" class="pill neutral">未配置</span>
+        </div>
+        <p class="dnspod-intro">确认切换后，面板会更新主域名、node（以及已部署的 vault 等基础设施子域）的 A 记录。已配置独立 IPv6 入口时，还会同步 v6 的 AAAA 记录并核验权威解析。密钥仅保存在管理电脑，请使用有权管理目标域名解析的子账号。</p>
+        <div id="dnspod-configured-bar" class="dnspod-configured-bar" hidden>
+          <span id="dnspod-configured-summary"></span>
+          <div class="dnspod-bar-actions">
+            <button type="button" class="button secondary" id="dnspod-test">测试读取当前解析</button>
+            <button type="button" class="button secondary" id="dnspod-edit">更新密钥</button>
+            <button type="button" class="button secondary" id="dnspod-clear">清除本机密钥</button>
+          </div>
+        </div>
+        <form id="dnspod-form" class="dnspod-form" method="post">
+          <div class="dnspod-form-grid">
+            <label>腾讯云 SecretId<input id="dnspod-secret-id" name="secret_id" autocomplete="off" placeholder="例如 AKIDxxxxxxxxxxxxxxxx"></label>
+            <label>腾讯云 SecretKey<input id="dnspod-secret-key" name="secret_key" type="password" autocomplete="off" placeholder="仅保存在管理电脑"></label>
+            <label>主域名<input id="dnspod-domain" name="domain" value="" placeholder="example.com" autocomplete="off"></label>
+          </div>
+          <div class="form-footer">
+            <p>保存前会实测读取当前解析记录，读取成功后才写入本机文件。切换时还需具备写入权限。</p>
+            <div class="form-footer-actions">
+              <button type="submit" class="button primary" id="dnspod-save">测试并保存（仅存本机）</button>
+            </div>
+          </div>
+        </form>
+        <div id="dnspod-records-preview" class="migration-dns-list dnspod-records-preview" hidden></div>
+      </article>
+
+      <article class="panel local-only">
+        <h2>整站加密离机备份</h2>
+        <p>从当前选中的网站服务器读取全部网站、证书、订阅路由与节点配置，在项目内加密保存并解密核验。每台主机只保留最新一份手动备份，迁移快照单独保存。</p>
+        <button type="button" class="button secondary" id="offsite-backup">创建并校验加密离机备份</button>
+        <p id="offsite-backup-result" class="diag-output" role="status" hidden></p>
+      </article>
+
+      <article class="panel hosted-only disaster-center" id="disaster-center">
+        <div class="section-heading">
+          <div>
+            <h2>整站加密离机备份</h2>
+            <p>支持整站加密备份包验真与受控恢复，涵盖网站、证书、节点凭据、订阅路由与面板偏好；在线导出与恢复默认关闭，需通过管理终端本地面板或 CLI 执行。</p>
+          </div>
+          <span class="pill neutral" id="disaster-crypto-pill">AES-256-CBC + HMAC 认证加密</span>
+        </div>
+        <div class="disaster-section">
+          <h3 class="disaster-step-title">1. 导出整站加密备份包</h3>
+          <p id="disaster-export-availability" class="subtitle" role="status">当前公网服务端默认关闭在线导出（需接入受控 root 助手后启用）；请通过管理终端本地面板或本地 CLI（backup_offsite.py --disaster）生成整站加密离机备份包。</p>
+          <form id="disaster-export-form" class="disaster-form-grid">
+            <label>当前管理员密码<input id="disaster-export-admin" type="password" autocomplete="current-password" required disabled></label>
+            <label>新备份口令<input id="disaster-export-password" type="password" autocomplete="new-password" required disabled></label>
+            <div class="disaster-form-actions"><button class="button secondary" type="submit" id="disaster-export-button" disabled>生成并下载备份包</button></div>
+          </form>
+          <p id="disaster-export-status" class="disaster-status-line" role="status" aria-live="polite"></p>
+        </div>
+        <div class="disaster-section">
+          <h3 class="disaster-step-title">2. 上传备份包验真与恢复</h3>
+          <p id="disaster-restore-availability" class="subtitle" role="status">当前公网服务端已开放上传验真（最大 100 MB，不修改服务器状态）；在线恢复默认处于安全关闭态，验真通过后请通过管理终端本地面板或 CLI 执行恢复。</p>
+          <form id="disaster-verify-form" class="disaster-form-grid">
+            <label>选择加密备份包<input id="disaster-file" type="file" required></label>
+            <label>当前管理员密码<input id="disaster-admin" type="password" autocomplete="current-password" required></label>
+            <label>备份口令<input id="disaster-passphrase" type="password" autocomplete="off" required></label>
+            <div class="disaster-form-actions"><button class="button primary" type="submit" id="disaster-verify">上传并验真</button></div>
+          </form>
+          <progress id="disaster-progress" max="100" value="0" hidden></progress>
+          <p id="disaster-status" class="disaster-status-line" role="status" aria-live="polite"></p>
+          <div id="disaster-preview" class="disaster-preview" hidden></div>
+          <div id="disaster-restore-panel" class="disaster-restore-panel" hidden>
+            <p id="disaster-restore-scope"></p>
+            <details class="disaster-members-details"><summary>查看恢复文件范围</summary><pre id="disaster-restore-members" class="disaster-members-pre"></pre></details>
+            <form id="disaster-restore-form" class="disaster-form-grid">
+              <label>再次输入目标名称以确认<input id="disaster-restore-target" required autocomplete="off"></label>
+              <label>当前管理员密码<input id="disaster-restore-admin" type="password" autocomplete="current-password" required></label>
+              <label>备份口令<input id="disaster-restore-password" type="password" autocomplete="off" required></label>
+              <div class="disaster-form-actions">
+                <button type="submit" class="button primary" id="disaster-restore-button">确认恢复</button>
+                <button type="button" class="button secondary" id="disaster-restore-cancel">取消</button>
+              </div>
+            </form>
+            <p id="disaster-restore-status" class="disaster-status-line" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel local-only" id="bootstrap-website-card" hidden>
+        <h2>首次部署公网控制台</h2>
+        <p>仅适用于尚未部署网站的场景：请先在「运行概览」完成节点部署，并将主域名与节点域名的 DNS 解析指向当前主机。</p>
+        <button type="button" class="button secondary" id="bootstrap-website">在所选主机首次部署网站</button>
+        <p id="bootstrap-result" class="diag-output" role="status" hidden></p>
+      </article>
+    </section>
+
+    <section id="view-settings" class="view" hidden>
+      <div class="settings-tabs-bar" role="tablist" aria-label="系统与安全设置分组" id="settings-tabs-bar">
+        <button type="button" class="settings-tab is-active" role="tab" id="settings-tab-node" aria-selected="true" aria-controls="settings-panel-node" data-settings-tab="node">节点与 SNI</button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-portal" aria-selected="false" aria-controls="settings-panel-portal" data-settings-tab="portal" tabindex="-1">订阅与主页</button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-routing" aria-selected="false" aria-controls="settings-panel-routing" data-settings-tab="routing" tabindex="-1">分流与告警</button>
+        <button type="button" class="settings-tab" role="tab" id="settings-tab-billing" aria-selected="false" aria-controls="settings-panel-billing" data-settings-tab="billing" tabindex="-1">账单与安全</button>
+      </div>
+
+      <div class="settings-panel-group" id="settings-panel-node" role="tabpanel" aria-labelledby="settings-tab-node" data-settings-panel="node">
+        <article class="panel settings-panel">
+          <div class="section-heading"><div><h2>节点设置<span class="settings-proto-note">VLESS / REALITY / Vision</span></h2><p><span id="settings-host-label"></span>修改地址、端口或伪装域名会重启代理服务并短暂重连</p></div><div class="pill-group settings-host-control"><label for="settings-host-select" class="host-switch-label" id="settings-host-switch-label" hidden>切换主机</label><select id="settings-host-select" class="context-host-select compact" aria-label="切换设置的主机" hidden></select></div></div>
+          <form id="node-form" class="form-grid">
+            <label>连接地址<input name="endpoint" required autocomplete="off" spellcheck="false"></label>
+            <label>代理端口<input name="port" type="number" min="1" max="65535" required><small class="hosted-only">当前与网页共用 443 端口，请保持 443。</small></label>
+            <label>TLS 伪装域名 (SNI)<input name="sni" id="node-sni-input" required autocomplete="off" spellcheck="false"></label>
+            <div>
+              <label>IPv6 入口（可选）<input name="ipv6_endpoint" autocomplete="off" spellcheck="false" placeholder="v6.example.com" maxlength="253">
+                <small>填独立域名或公网 IPv6，不带端口。留空停用订阅中的 IPv6 节点，保留 DNS 记录。</small>
+              </label>
+              <button type="button" class="button secondary local-only" id="sync-aaaa">配置 v6 的 AAAA 记录</button>
+            </div>
+            <div class="form-footer">
+              <p class="local-only">保存设置不会修改 DNS。保存后请更新订阅或重新导入。</p>
+              <p class="hosted-only">保存后在客户端更新订阅；手动导入的节点需重新导入。</p>
+              <button class="button secondary" type="submit">保存设置</button>
+            </div>
+          </form>
+
+          <div class="sni-pool-section" id="sni-pool-section">
+            <div class="sni-pool-head">
+              <strong>全局 SNI 候选池（最多 20 个）</strong>
+              <small>点击候选域名可一键填入上方伪装域名输入框；未部署节点的主机也可独立管理此候选池。</small>
+            </div>
+            <div id="sni-candidates-list" class="sni-candidates-list" role="group" aria-label="常用 SNI 候选域名"></div>
+            <div class="sni-candidate-manage">
+              <label for="sni-candidate-input" class="sni-add-label">添加新 SNI 候选域名</label>
+              <div class="sni-add-row">
+                <input id="sni-candidate-input" type="text" placeholder="例如 www.apple.com" autocomplete="off" spellcheck="false" maxlength="253">
+                <button type="button" class="button secondary" id="sni-candidate-add">添加候选</button>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel prefs-panel" id="xray-core-card">
+          <div class="section-heading">
+            <div>
+              <h2>Xray 内核版本与安全回滚</h2>
+              <p>升级前强制校验官方 SHA-256 摘要、ELF 架构与配置预检，启动失败自动回滚至备份版本。</p>
+            </div>
+            <span class="pill neutral" id="xray-update-pill">等待检查</span>
+          </div>
+          <div class="xray-version-grid">
+            <div class="xray-version-item"><span class="overline">当前安装版本</span><strong id="xray-current-version">—</strong></div>
+            <div class="xray-version-item"><span class="overline">可回滚备份</span><strong id="xray-backup-version">无备份</strong></div>
+            <div class="xray-version-item"><span class="overline">最新稳定版本</span><strong id="xray-latest-version">尚未查询</strong></div>
+          </div>
+          <div class="form-footer">
+            <p id="xray-core-note">仅对已部署代理节点的主机生效。</p>
+            <div class="form-footer-actions">
+              <button type="button" class="button secondary" id="xray-check-latest-btn">检查最新版本</button>
+              <button type="button" class="button secondary" id="xray-upgrade-btn">安全升级内核</button>
+              <button type="button" class="text-button danger" id="xray-rollback-btn" disabled>回滚至上一版本</button>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div class="settings-panel-group" id="settings-panel-portal" role="tabpanel" aria-labelledby="settings-tab-portal" data-settings-panel="portal" hidden>
+        <article class="panel prefs-panel" id="sub-ui-card">
+          <div class="section-heading">
+            <div>
+              <h2>订阅页展示与邀请文案</h2>
+              <p>自定义专属订阅页与微信邀请文案的展示内容，并控制各客户端导入区块的显隐。</p>
+            </div>
+          </div>
+          <form id="sub-ui-form" class="prefs-stack-form">
+            <div class="form-grid">
+              <label>品牌标题（≤40 字）<input name="brand_title" maxlength="40" placeholder="留空默认显示 Veilport" autocomplete="off"></label>
+              <label>帮助/联系提示（≤160 字）<input name="support_note" maxlength="160" placeholder="例如：连接异常请联系管理员" autocomplete="off"></label>
+            </div>
+            <label>订阅页顶部说明（≤200 字，显示在 /sub 页面顶部）<textarea name="sub_note" rows="2" maxlength="200" placeholder="例如：请优先使用主节点，勿将此页面转发他人。"></textarea></label>
+            <label>微信邀请附加说明（≤200 字，插入在微信邀请文案中）<textarea name="invite_note" rows="2" maxlength="200" placeholder="例如：首次使用请先在 App Store 下载客户端。"></textarea></label>
+            <div class="prefs-checkbox-grid" role="group" aria-label="订阅页客户端区块显隐">
+              <label class="checkbox-label"><input type="checkbox" name="show_shadowrocket" checked><span>显示 Shadowrocket</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="show_clash" checked><span>显示 Clash / Mihomo</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="show_singbox" checked><span>显示 Sing-box</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="show_raw_uri" checked><span>显示单节点 VLESS 链接</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="show_qrcode" checked><span>显示二维码</span></label>
+            </div>
+            <div class="prefs-preview-box">
+              <span class="overline">微信邀请文案纯文本预览</span>
+              <pre id="sub-ui-preview" class="prefs-preview-pre"></pre>
+            </div>
+            <div class="form-footer">
+              <p>所有自定义文本均以纯文本安全渲染，防止脚本注入。</p>
+              <button type="submit" class="button secondary">保存展示设置</button>
+            </div>
+          </form>
+        </article>
+
+        <article class="panel prefs-panel" id="home-ui-card">
+          <div class="section-heading">
+            <div>
+              <h2>主页可视化编辑与入口显隐</h2>
+              <p>自定义公开主页（<code>/</code>）的品牌、主副标题、简介、内置快捷入口显隐及自定义公开链接；留空则沿用默认配置。</p>
+            </div>
+            <span class="pill neutral" id="home-ui-status-pill">默认配置</span>
+          </div>
+          <form id="home-ui-form" class="prefs-stack-form">
+            <div class="form-grid">
+              <label>品牌名称（≤32 字）<input name="brand_name" maxlength="32" placeholder="留空默认显示 Veilport" autocomplete="off"></label>
+              <label>主标题（≤32 字）<input name="hero_title" maxlength="32" placeholder="留空默认显示 Veilport" autocomplete="off"></label>
+              <label>副标题（≤80 字）<input name="hero_subtitle" maxlength="80" placeholder="留空默认显示 443 同口复用 · 自托管节点与隐私基础设施控制面" autocomplete="off"></label>
+              <label>站点简介（≤120 字）<input name="bio" maxlength="120" placeholder="留空默认显示 Veilport 默认简介" autocomplete="off"></label>
+            </div>
+            <label>页脚说明（≤120 字）<input name="footer_note" maxlength="120" placeholder="留空默认显示 Veilport · MIT License" autocomplete="off"></label>
+            <div class="prefs-checkbox-grid" role="group" aria-label="公开主页内置入口显隐">
+              <label class="checkbox-label"><input type="checkbox" name="show_panel_entry" checked><span>显示控制台入口</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="show_vault_entry"><span>显示密码库入口</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="show_notify_entry"><span>显示通知服务入口</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="show_stats_entry"><span>显示站点统计入口</span></label>
+            </div>
+            <div class="home-custom-links-box">
+              <div class="home-links-head">
+                <strong>自定义公开入口（最多 8 条）</strong>
+                <button type="button" class="button secondary" id="home-link-add">添加入口</button>
+              </div>
+              <small class="home-links-hint">仅允许安全相对路径（如 <code>/panel/</code>）或 <code>https://</code> 链接，禁止 <code>javascript:</code> 与明文 <code>http://</code>。</small>
+              <div id="home-custom-links-list" class="home-custom-links-list"></div>
+            </div>
+            <div class="prefs-preview-box">
+              <span class="overline">公开主页纯文本摘要预览</span>
+              <pre id="home-ui-preview" class="prefs-preview-pre"></pre>
+            </div>
+            <div class="form-footer">
+              <button type="button" class="text-button danger" id="home-ui-reset">恢复默认</button>
+              <button type="submit" class="button secondary">保存主页配置</button>
+            </div>
+          </form>
+        </article>
+      </div>
+
+      <div class="settings-panel-group" id="settings-panel-routing" role="tabpanel" aria-labelledby="settings-tab-routing" data-settings-panel="routing" hidden>
+        <article class="panel prefs-panel" id="routing-prefs-card">
+          <div class="section-heading">
+            <div>
+              <h2>分流白名单与去广告</h2>
+              <p>自定义直连白名单优先级最高（首命中生效），会自动覆盖 Johnshall 上游与 Mihomo / Sing-box 的代理及去广告规则，不会冲突。</p>
+            </div>
+            <span class="pill neutral" id="routing-direct-count">已配置 0 / 200 条直连白名单</span>
+          </div>
+          <form id="routing-prefs-form" class="prefs-stack-form">
+            <label>自定义直连域名白名单（每行一条，支持 <code>example.com</code> 与 <code>*.example.com</code>）
+              <textarea name="direct_domains" rows="4" spellcheck="false" placeholder="mybank.example.cn&#10;*.corp.example.org"></textarea>
+            </label>
+            <label class="checkbox-label"><input type="checkbox" name="block_ads"><span>启用离线广告拦截补充（上游远程规则集已内置广告拦截，开启仅作离线补充并自动去重；自定义直连白名单始终优先放行）</span></label>
+            <div class="form-footer">
+              <p>公开匿名 <code>/sub-assets/shadowrocket.conf</code> 不含私有白名单；个人订阅自动附带白名单并保持与上游去重。</p>
+              <button type="submit" class="button secondary">保存分流偏好</button>
+            </div>
+          </form>
+        </article>
+
+        <article class="panel prefs-panel" id="outbound-routing-card">
+          <div class="section-heading">
+            <div>
+              <h2>服务端出站分流与 WARP 解锁</h2>
+              <p>当前配置主机：<strong id="outbound-host-name">未选择主机</strong>。管理服务端强制 IPv4 出口域名列表，以及可选 Cloudflare WARP（WireGuard）出站分流。</p>
+            </div>
+            <span class="pill neutral" id="warp-key-status">未配置私钥</span>
+          </div>
+          <form id="outbound-routing-form" class="prefs-stack-form">
+            <label>强制 IPv4 出口域名（每行一条，最多 100 条，留空表示不启用专用 IPv4 规则）
+              <textarea name="ipv4_domains" rows="4" spellcheck="false" placeholder="claude.ai&#10;openai.com&#10;cloudflare.com"></textarea>
+            </label>
+            <label class="checkbox-label"><input type="checkbox" name="warp_enabled"><span>启用 Cloudflare WARP（WireGuard）出站分流</span></label>
+            <div class="form-grid">
+              <label>WARP Endpoint（主机:端口）<input name="warp_endpoint" type="text" maxlength="260" placeholder="engage.cloudflareclient.com:2408" autocomplete="off" spellcheck="false"></label>
+              <label>WARP 对端公钥（Base64）<input name="warp_peer_public_key" type="text" maxlength="64" placeholder="bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=" autocomplete="off" spellcheck="false"></label>
+              <label>WARP 私钥（只写不回显，留空保留已存密钥）<input name="warp_private_key" type="password" maxlength="64" placeholder="留空表示保持当前密钥不变" autocomplete="new-password" spellcheck="false"></label>
+              <label>WARP 接口地址（CIDR，逗号或换行分隔，1–2 条）<input name="warp_addresses" type="text" maxlength="128" placeholder="172.16.0.2/32, 2001:db8:110::2/128" autocomplete="off" spellcheck="false"></label>
+              <label>Reserved 三字节（可选，逗号分隔）<input name="warp_reserved" type="text" maxlength="32" placeholder="留空或如 12,34,56" autocomplete="off" spellcheck="false"></label>
+              <label>MTU（1280–1500）<input name="warp_mtu" type="number" min="1280" max="1500" value="1280" required></label>
+            </div>
+            <label class="checkbox-label"><input type="checkbox" name="warp_clear_private_key"><span>保存时清空已存储的 WARP 私钥</span></label>
+            <label>走 WARP 出站的解锁域名（每行一条，最多 100 条）
+              <textarea name="warp_domains" rows="3" spellcheck="false" placeholder="netflix.com&#10;openai.com"></textarea>
+            </label>
+            <div class="form-footer">
+              <p id="outbound-routing-note">保存后将校验配置并重载节点核心（异常自动回滚）；WARP 私钥仅存于节点本地且接口绝不回传明文。</p>
+              <button type="submit" class="button secondary" id="outbound-routing-save-btn">保存服务端出站策略</button>
+            </div>
+          </form>
+        </article>
+
+        <article class="panel prefs-panel" id="alert-config-card">
+          <div class="section-heading">
+            <div>
+              <h2>ntfy 告警配置与离线模拟测试</h2>
+              <p>独立 <code>0600</code> 隔离存储，接口绝不回传明文鉴权密钥；支持防 SSRF 校验与纯本地离线模拟演练。</p>
+            </div>
+            <span class="pill neutral" id="alert-token-status">未配置密钥</span>
+          </div>
+          <form id="alert-config-form" class="prefs-stack-form">
+            <label class="checkbox-label"><input type="checkbox" name="enabled"><span>启用 ntfy 告警策略</span></label>
+            <div class="form-grid">
+              <label>ntfy 服务地址（仅限 <code>https://</code> 公网域名）<input name="server_url" type="url" maxlength="200" placeholder="https://notify.example.com" autocomplete="off" spellcheck="false"></label>
+              <label>告警 Topic（1–64 位字母/数字/下划线/短横线）<input name="topic" maxlength="64" placeholder="vps-alerts" autocomplete="off" spellcheck="false"></label>
+              <label>鉴权令牌（只写不回显，留空保留已存密钥）<input name="auth_token" type="password" maxlength="256" placeholder="留空表示保持当前密钥不变" autocomplete="new-password"></label>
+              <label>告警优先级（1–5）
+                <select name="priority">
+                  <option value="1">1 · 最低 (min)</option>
+                  <option value="2">2 · 低 (low)</option>
+                  <option value="3" selected>3 · 默认 (default)</option>
+                  <option value="4">4 · 高 (high)</option>
+                  <option value="5">5 · 紧急 (urgent)</option>
+                </select>
+              </label>
+              <label>告警冷却静默（分钟，5–1440）<input name="cooldown_minutes" type="number" min="5" max="1440" value="30" required></label>
+            </div>
+            <label class="checkbox-label"><input type="checkbox" name="clear_token"><span>保存时清空已存储的鉴权令牌</span></label>
+            <div class="prefs-checkbox-grid" role="group" aria-label="告警触发事件开关">
+              <label class="checkbox-label"><input type="checkbox" name="on_node_down" checked><span>节点离线告警</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="on_cert_expiry" checked><span>证书临期预警</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="on_quota_warn" checked><span>流量配额预警</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="on_backup_fail" checked><span>加密备份任务失败告警</span></label>
+              <label class="checkbox-label"><input type="checkbox" name="on_login_fail" checked><span>登录连续失败告警</span></label>
+            </div>
+            <div class="form-footer">
+              <p>严禁填写内网、回环或裸 IP 地址；密钥仅以脱敏尾号呈现。</p>
+              <button type="submit" class="button secondary">保存告警配置</button>
+            </div>
+          </form>
+
+          <div class="alert-sim-box">
+            <div class="alert-sim-head">
+              <div>
+                <strong>离线模拟告警演练</strong>
+                <small>纯本地构造与脱敏校验（离线模拟演练，未向公网发送真实通知）。</small>
+              </div>
+              <div class="alert-sim-controls">
+                <label class="sr-only" for="alert-sim-scenario">模拟场景</label>
+                <select id="alert-sim-scenario" aria-label="选择模拟告警场景">
+                  <option value="node_down">节点离线告警</option>
+                  <option value="cert_expiry">证书临期预警</option>
+                  <option value="quota_warn">月度流量超配额预警</option>
+                  <option value="backup_fail">加密备份任务失败</option>
+                  <option value="login_fail">登录连续失败告警</option>
+                </select>
+                <button type="button" class="button secondary" id="alert-sim-btn">模拟告警测试</button>
+              </div>
+            </div>
+            <pre id="alert-sim-result" class="prefs-preview-pre alert-sim-pre" hidden></pre>
+            <div id="alert-sim-history" class="alert-sim-history"></div>
+          </div>
+        </article>
+      </div>
+
+      <div class="settings-panel-group" id="settings-panel-billing" role="tabpanel" aria-labelledby="settings-tab-billing" data-settings-panel="billing" hidden>
+        <article class="panel prefs-panel" id="billing-plan-card">
+          <div class="section-heading">
+            <div>
+              <h2>VPS 月度账单套餐与配额</h2>
+              <p>当前配置主机：<strong id="billing-host-name">未选择主机</strong>。按东八区（CST）账单重置日计算周期用量与配额预警（1 GB 固定按 1024 MiB 计算）。</p>
+            </div>
+          </div>
+          <form id="billing-plan-form" class="form-grid">
+            <label>每月重置日（1–31）<input name="reset_day" type="number" min="1" max="31" value="1" required><small>短月自动按月底日期计算</small></label>
+            <label>月度流量配额（GB，0 表示不限）<input name="monthly_quota_gb" type="number" min="0" max="1000000" step="0.1" value="0"></label>
+            <label>月费（可选）<input name="monthly_cost" type="number" min="0" max="1000000" step="0.01" placeholder="例如 9.99"></label>
+            <label>货币<select name="currency"><option value="USD">USD ($)</option><option value="CNY">CNY (¥)</option><option value="EUR">EUR (€)</option><option value="HKD">HKD (HK$)</option><option value="JPY">JPY (¥)</option></select></label>
+            <label>预警阈值 (%)<input name="warn_percent" type="number" min="10" max="100" value="80" required></label>
+            <label>套餐备注（可选）<input name="note" maxlength="120" placeholder="例如：Primary LAX 1TB" autocomplete="off"></label>
+            <div class="form-footer">
+              <button type="button" class="text-button danger" id="billing-plan-clear" hidden>清除该机套餐</button>
+              <button type="submit" class="button secondary">保存套餐</button>
+            </div>
+          </form>
+        </article>
+
+        <article class="panel prefs-panel" id="node-automation-card">
+          <div class="section-heading">
+            <div>
+              <h2>节点自动化策略</h2>
+              <p>当前配置主机：<strong id="automation-host-name">未选择主机</strong>。以下自动执行开关默认关闭，保存后即时生效，无需重启节点。</p>
+            </div>
+            <span class="pill neutral" id="automation-reset-cycle-pill">尚未触发自动重置</span>
+          </div>
+          <form id="node-automation-form" class="prefs-stack-form">
+            <div class="automation-toggle-item">
+              <label class="checkbox-label"><input type="checkbox" name="auto_enforce_limits"><span>超额/到期自动停用（热生效不断流）</span></label>
+              <small class="automation-field-hint">配置达到流量配额上限或超过到期日期时，自动从活跃入站移除并保留原启用标记；管理员提额、续期或清零用量后自动热恢复。手动停用的配置不会被自动恢复。</small>
+            </div>
+            <div class="automation-toggle-item">
+              <label class="checkbox-label"><input type="checkbox" name="monthly_auto_reset"><span>按月账单日自动重置周期用量</span></label>
+              <small class="automation-field-hint">开启后自下一个东八区（CST）账单重置日生效，当前周期如需清零请手动操作；重置时自动归零周期累计并解除配额熔断，完整保留 365 天日级与 48 小时历史明细及采样覆盖记录。</small>
+            </div>
+            <div class="form-grid">
+              <label>节点月度重置日（1–31）<input name="monthly_reset_day" type="number" min="1" max="31" value="1" required><small>2 月及小月自动按当月最后一天计算</small></label>
+              <div class="automation-sync-box">
+                <button type="button" class="button secondary" id="automation-sync-billing-day">同步上方账单重置日</button>
+                <small>将当前主机账单套餐中的重置日同步填入左侧。</small>
+              </div>
+            </div>
+            <div class="form-footer">
+              <p id="automation-policy-note">仅对已部署代理节点的主机生效。</p>
+              <button type="submit" class="button secondary">保存自动化策略</button>
+            </div>
+          </form>
+        </article>
+
+        <article class="panel account-panel hosted-only">
+          <div class="section-heading"><h2>管理员密码</h2></div>
+          <form id="password-form" class="form-grid" method="post">
+            <label>当前密码<input name="old_password" type="password" autocomplete="current-password" required></label>
+            <label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required><small>至少 8 个字符</small></label>
+            <div class="form-footer"><p>保存后所有设备需要重新登录管理页面，节点继续运行。</p><button class="button secondary" type="submit">更新密码</button></div>
+          </form>
+          <p id="password-error" class="notice error" role="alert" hidden></p>
+        </article>
+
+        <article class="panel prefs-panel hosted-only" id="totp-security-card">
+          <div class="section-heading">
+            <div>
+              <h2>双重验证（TOTP 2FA）</h2>
+              <p id="totp-meta-text">使用支持 RFC 6238 的身份验证器应用（如 Apple 密码、1Password、Google Authenticator）为管理员登录增加动态验证码与一次性恢复码保护。</p>
+            </div>
+            <span class="pill neutral" id="totp-status-pill">未启用</span>
+          </div>
+
+          <form id="totp-setup-form" class="prefs-stack-form">
+            <div class="form-grid">
+              <label>当前管理员密码<input name="password" type="password" autocomplete="current-password" maxlength="256" required placeholder="输入当前密码以生成绑定二维码"></label>
+            </div>
+            <div class="form-footer">
+              <p>生成二维码后须通过 6 位动态码验证才会正式生效，未确认前不会影响现有登录。</p>
+              <button type="submit" class="button secondary" id="totp-setup-btn">开启双重验证</button>
+            </div>
+          </form>
+
+          <div id="totp-verify-box" class="totp-setup-box" hidden>
+            <div class="totp-qr-layout">
+              <div class="qr-frame totp-qr-frame" id="totp-qr-code"></div>
+              <div class="totp-qr-meta">
+                <strong>步骤 1：使用验证器扫描二维码</strong>
+                <p>若不便扫码，可手动录入以下 Base32 密钥（30 秒、SHA-1、6 位）：</p>
+                <div class="fingerprint-command"><code id="totp-manual-secret"></code><button type="button" class="text-button" id="totp-copy-secret">复制密钥</button></div>
+                <form id="totp-enable-form" class="prefs-stack-form">
+                  <div class="form-grid">
+                    <label>当前管理员密码<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+                    <label>6 位动态验证码<input name="code" type="text" inputmode="numeric" maxlength="10" autocomplete="one-time-code" placeholder="例如 123456" required></label>
+                  </div>
+                  <div class="form-footer">
+                    <button type="button" class="text-button" id="totp-cancel-setup">取消本次绑定</button>
+                    <button type="submit" class="button primary" id="totp-enable-btn">验证并正式启用</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <div id="totp-recovery-box" class="totp-recovery-box" hidden>
+            <div class="section-heading">
+              <div>
+                <strong>一次性恢复码（仅此一次展示）</strong>
+                <p>每组恢复码仅可使用一次。请立即复制并离线妥善保存，关闭后无法再次查看明文。</p>
+              </div>
+              <button type="button" class="button secondary" id="totp-copy-recovery">复制全部恢复码</button>
+            </div>
+            <div id="totp-recovery-list" class="totp-recovery-grid"></div>
+          </div>
+
+          <form id="totp-manage-form" class="prefs-stack-form" hidden>
+            <div class="form-grid">
+              <label>当前管理员密码<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label>
+              <label>动态码或恢复码<input name="code" type="text" maxlength="20" autocomplete="one-time-code" placeholder="6 位动态码或 XXXX-XXXX 恢复码" required></label>
+            </div>
+            <div class="form-footer">
+              <p>重新生成恢复码将立即作废旧恢复码；停用后恢复纯密码登录。</p>
+              <div class="form-footer-actions">
+                <button type="button" class="button secondary" id="totp-regen-btn">重新生成恢复码</button>
+                <button type="button" class="text-button danger" id="totp-disable-btn">停用双重验证</button>
+              </div>
+            </div>
+          </form>
+        </article>
+
+        <article class="panel prefs-panel hosted-only" id="sessions-card">
+          <div class="section-heading">
+            <div>
+              <h2>活跃会话管理</h2>
+              <p>查看当前已登录管理员控制台的设备列表，支持单条强制下线或一键踢出其他全部设备。</p>
+            </div>
+            <div class="security-card-actions">
+              <button type="button" class="text-button" id="sessions-refresh-btn">刷新会话</button>
+              <button type="button" class="button secondary" id="sessions-revoke-others-btn">强制其他设备下线</button>
+            </div>
+          </div>
+          <div id="sessions-list" class="security-list" aria-live="polite"></div>
+        </article>
+
+        <article class="panel prefs-panel" id="audit-log-card">
+          <div class="section-heading">
+            <div>
+              <h2>安全审计日志</h2>
+              <p>按时间倒序展示最近关键操作与登录认证事件（上限 500 条滚动留存，所有敏感凭据已强制脱敏）。</p>
+            </div>
+            <button type="button" class="text-button" id="audit-refresh-btn">刷新日志</button>
+          </div>
+          <div class="audit-filter-bar">
+            <label class="inline-control"><span class="control-label">事件类型</span>
+              <select id="audit-event-filter" aria-label="按事件类型筛选审计日志">
+                <option value="">全部事件</option>
+                <option value="login">登录与认证</option>
+                <option value="totp">双重验证</option>
+                <option value="session">会话管理</option>
+                <option value="password">密码变更</option>
+                <option value="user">配置变更</option>
+                <option value="host">主机与授权</option>
+                <option value="subscription">订阅分发</option>
+                <option value="node">节点策略</option>
+                <option value="xray">Xray 内核维护</option>
+                <option value="prefs">面板偏好</option>
+                <option value="home_ui">公开主页</option>
+                <option value="alert">告警策略与投递</option>
+                <option value="disaster">灾备操作</option>
+              </select>
+            </label>
+            <label class="audit-search-label"><span class="sr-only">筛选关键词</span><input id="audit-query-input" type="search" maxlength="64" placeholder="按目标、来源 IP 或详情关键词筛选"></label>
+          </div>
+          <div id="audit-log-list" class="security-list audit-log-list" aria-live="polite"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+  <footer><span>节点控制台</span><span>独立主机 · 自主可控</span></footer>
+</div>
+
+<dialog id="pick-config-dialog" aria-labelledby="pick-config-title">
+  <div class="dialog-head"><h2 id="pick-config-title">选择要导入的配置</h2><button type="button" class="icon-button" id="close-pick-config" aria-label="关闭选择窗口"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+  <p class="subtitle">选择已启用的配置。链接和二维码含个人连接凭据，请仅分享给使用者。</p>
+  <div id="pick-config-list" class="pick-config-list"></div>
+  <div class="dialog-actions pick-actions">
+    <button type="button" class="text-button" id="pick-goto-users">前往配置与分发（新增 / 编辑）→</button>
+  </div>
+</dialog>
+
+<dialog id="share-dialog" aria-labelledby="share-title">
+  <div class="dialog-head"><h2 id="share-title">配置导入</h2><button type="button" class="icon-button" id="close-share" aria-label="关闭导入窗口"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+  <div class="tab-bar" role="group" aria-label="导入方式">
+    <button type="button" class="tab-btn hosted-only" data-share-tab="ios">iOS / Shadowrocket</button>
+    <button type="button" class="tab-btn" data-share-tab="desktop">桌面 / 安卓</button>
+    <button type="button" class="tab-btn" data-share-tab="vless">通用单节点</button>
+    <button type="button" class="tab-btn" data-share-tab="troubleshoot">状态与排错</button>
+  </div>
+  <div class="share-body">
+    <div data-share-panel="ios" class="hosted-only">
+      <div class="share-step-card">
+        <div class="share-step-head">
+          <strong>Shadowrocket 两步快速导入</strong>
+          <small>优先使用主节点；节点地址可能为数字 IP，更换服务器后请刷新订阅。「· IPv6」入口用于链路对照测试。</small>
+        </div>
+        <div class="share-step-actions">
+          <a class="button primary" id="import-subscription">1. 一键导入节点订阅 ↗</a>
+          <a class="button secondary" id="import-rocket-rules">2. 安装 Johnshall 分流规则 ↗</a>
+        </div>
+      </div>
+
+      <div class="share-qr-block">
+        <div class="qr-frame" id="qr-sub-code"></div>
+        <p class="share-instruction">也可使用 Shadowrocket 扫描上方二维码导入订阅</p>
+      </div>
+
+      <label class="share-link-label">通用订阅地址（在浏览器中打开连接向导）<textarea id="subscription-url" rows="2" readonly spellcheck="false"></textarea></label>
+      <div class="export-links">
+        <button type="button" class="button secondary" id="copy-subscription">复制订阅地址</button>
+        <button type="button" class="button secondary" id="copy-rules-url">复制分流规则链接</button>
+        <button type="button" class="button secondary" id="copy-wechat-invite">复制微信邀请文案</button>
+      </div>
+      <div class="share-sub-footer">
+        <button type="button" class="text-button" id="download-rules">下载精简规则 (.conf)</button>
+        <button type="button" class="text-button danger" id="reset-subscription">重置订阅链接</button>
+      </div>
+      <p class="dialog-note">在 Shadowrocket「配置」页启用远程规则，首页全局路由选<strong>「配置」</strong>。无法获取远程规则时，可临时使用精简文件（可在「分流与告警」设置中开启离线广告拦截）。</p>
+    </div>
+
+    <div data-share-panel="desktop">
+      <div class="export-stack">
+        <div class="platform-box">
+          <div class="platform-head">
+            <strong>Clash Verge Rev / FlClash</strong>
+            <span class="platform-tag">Mihomo</span>
+          </div>
+          <small>12 组 MetaCubeX <code>.mrs</code> 规则每日更新，含去广告、AI 服务与国内直连。</small>
+          <div class="platform-btns">
+            <a class="button primary hosted-only" id="import-mihomo">一键导入 Clash ↗</a>
+            <button type="button" class="button secondary hosted-only" id="copy-mihomo-subscription">复制订阅地址</button>
+            <button type="button" class="button secondary" id="download-mihomo">下载配置 (.yaml)</button>
+          </div>
+        </div>
+        <div class="platform-box">
+          <div class="platform-head">
+            <strong>Sing-box / SFA / SFM / Karing</strong>
+            <span class="platform-tag">JSON</span>
+          </div>
+          <small>12 组 MetaCubeX <code>.srs</code> 规则每日更新，含去广告、AI 服务与国内直连。</small>
+          <div class="platform-btns">
+            <a class="button primary hosted-only" id="import-singbox">一键导入 Sing-box ↗</a>
+            <button type="button" class="button secondary hosted-only" id="copy-singbox-subscription">复制订阅地址</button>
+            <button type="button" class="button secondary" id="download-singbox">下载配置 (.json)</button>
+          </div>
+        </div>
+        <div class="platform-box platform-box-compact hosted-only">
+          <div class="platform-head">
+            <strong>Hiddify</strong>
+            <span class="platform-tag">节点列表</span>
+          </div>
+          <small>使用通用订阅，分流由客户端设置决定。</small>
+          <div class="platform-btns">
+            <a class="button secondary" id="import-hiddify">一键导入 Hiddify ↗</a>
+          </div>
+        </div>
+      </div>
+      <p class="dialog-note">Mihomo 和 Sing-box 已含分流，首次使用请检查规则集下载状态。配置了独立 IPv6 入口时才会提供双线自动优选。下载的配置文件不会自动更新节点。</p>
+    </div>
+
+    <div data-share-panel="vless">
+      <div class="qr-frame" id="qr-vless-code"></div>
+      <p class="share-instruction">通用 VLESS/REALITY 单节点（兼容 v2rayN、v2rayNG、Hiddify、Nekobox、Shadowrocket）</p>
+      <label class="share-link-label">VLESS 连接链接<textarea id="share-link" rows="3" readonly spellcheck="false"></textarea></label>
+      <button type="button" class="button primary full" id="copy-link">复制 VLESS 链接</button>
+      <p class="dialog-note">仅含主入口，未附带分流规则。切换服务器或更改入口后，请重新导入。</p>
+    </div>
+
+    <div data-share-panel="troubleshoot">
+      <div id="share-diag-summary" class="troubleshoot-box"></div>
+      <button type="button" class="button secondary full" id="copy-troubleshoot">复制 4 步连接自查清单</button>
+      <ol class="dialog-note" id="share-checklist"></ol>
+    </div>
+    <textarea id="share-manual-copy" aria-label="手动复制内容" readonly rows="4" hidden></textarea>
+    <p class="copy-status" id="copy-status" role="status"></p>
+  </div>
+</dialog>
+
+<dialog id="edit-user-dialog" aria-labelledby="edit-user-title">
+  <div class="dialog-head"><h2 id="edit-user-title">编辑配置</h2><button type="button" class="icon-button" id="close-edit-user" aria-label="关闭编辑窗口"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+  <form id="edit-user-form" class="dialog-form">
+    <input type="hidden" name="user_id">
+    <label>配置名称<input name="name" required maxlength="40" autocomplete="off"></label>
+    <label>备注（可选）<input name="note" maxlength="80" placeholder="例如：主力手机 / 平板设备" autocomplete="off"></label>
+    <div class="form-grid">
+      <label>流量配额（GB，0 表示不限）<input name="quota_gb" type="number" min="0" max="100000" step="1" value="0"></label>
+      <label>到期日期（留空表示长期有效）<input name="expires_date" type="date"></label>
+    </div>
+    <label>在线 IP 提醒上限（0 为不限，1–20）<input name="max_online_ips" type="number" min="0" max="20" step="1" value="0"></label>
+    <label class="checkbox-label"><input type="checkbox" name="monitor"><span>计入该配置的流量与在线监测</span></label>
+    <div class="dialog-actions">
+      <button type="button" class="button secondary" id="cancel-edit-user">取消</button>
+      <button type="submit" class="button primary">保存修改</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="edit-host-dialog" aria-labelledby="edit-host-title">
+  <div class="dialog-head"><h2 id="edit-host-title">编辑主机</h2><button type="button" class="icon-button" id="close-edit-host" aria-label="关闭编辑主机窗口"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+  <form id="edit-host-form" class="dialog-form">
+    <input type="hidden" name="host_id">
+    <label>主机名称<input name="name" required maxlength="80" placeholder="如 德国法兰克福 100 Mbps" autocomplete="off"></label>
+    <div id="edit-host-remote-fields" class="dialog-form">
+      <label>SSH 地址<input name="host" required spellcheck="false"></label>
+      <label>SSH 端口<input name="port" type="number" min="1" max="65535" required></label>
+      <label>SSH 用户<input name="user" required autocomplete="off"></label>
+    </div>
+    <p class="dialog-note" id="edit-host-local-note" hidden>当前托管本机仅支持修改显示名称，以免误改本机管理连接。</p>
+    <div class="dialog-actions">
+      <button type="button" class="button secondary" id="cancel-edit-host">取消</button>
+      <button type="submit" class="button primary">保存主机</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="online-ips-dialog" aria-labelledby="online-ips-title">
+  <div class="dialog-head"><h2 id="online-ips-title">实时在线 IP 列表</h2><button type="button" class="icon-button" id="close-online-ips" aria-label="关闭在线 IP 窗口"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+  <p class="subtitle" id="online-ips-meta">按需查询当前活跃来源 IP（仅提醒，不自动封禁）。</p>
+  <p class="notice error" id="online-ips-warning" role="alert" hidden></p>
+  <div id="online-ips-list" class="security-list online-ips-list" aria-live="polite"></div>
+  <div class="dialog-actions">
+    <button type="button" class="button secondary" id="refresh-online-ips">重新查询</button>
+    <button type="button" class="button primary" id="done-online-ips">关闭</button>
+  </div>
+</dialog>
+</body>
+</html>

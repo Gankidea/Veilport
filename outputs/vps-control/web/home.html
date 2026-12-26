@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="Veilport · 443 同口复用与自托管节点安全控制面">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230066cc'/%3E%3Cpath d='M9 10l7 12.5L23 10' fill='none' stroke='%23ffffff' stroke-width='2.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='9.5' r='1.7' fill='%23ffffff'/%3E%3C/svg%3E">
+  <title>Veilport · 自托管控制面</title>
+  <script src="/home-theme.js"></script>
+  <link rel="stylesheet" href="/home.css">
+  <script src="/home.js" defer></script>
+</head>
+<body class="home-page">
+  <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+
+  <div class="page-backdrop" id="page-backdrop" aria-hidden="true">
+    <div class="page-grid"></div>
+    <div class="page-grid-lit-wrap" id="page-grid-lit-wrap">
+      <div class="page-grid-lit-dots" id="page-grid-lit-dots"></div>
+    </div>
+    <div class="page-spotlight-orb" id="page-spotlight-orb"></div>
+  </div>
+
+  <a class="skip" href="#main">跳至主要内容</a>
+
+  <header class="site-header" id="site-header">
+    <div class="site-header-inner">
+      <a class="brand" href="#top" aria-label="Veilport 主页">
+        <span class="brand-mark">Veilport</span>
+        <span class="brand-domain" id="home-brand-domain">self-hosted</span>
+      </a>
+      <nav class="site-nav" aria-label="主导航">
+        <button class="theme-toggle" id="theme-toggle" type="button" aria-label="切换配色主题" title="切换配色主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20.4 14.5A8.5 8.5 0 0 1 9.5 3.6a8.5 8.5 0 1 0 10.9 10.9Z"/>
+          </svg>
+          <svg class="icon-system" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="12" rx="2"/>
+            <path d="M8 20h8M12 16v4"/>
+          </svg>
+          <span class="theme-tip" id="theme-tip" aria-hidden="true">跟随系统</span>
+        </button>
+        <a class="console-link" href="/panel/">控制台 <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero-stage" id="top">
+      <div class="container hero-inner entry-hero">
+        <div class="hero-lead">
+          <h1 class="hero-title" id="hero-title" aria-label="Veilport">
+            <span class="kch">V</span><span class="kch">e</span><span class="kch">i</span><span class="kch">l</span><span class="kch">p</span><span class="kch">o</span><span class="kch">r</span><span class="kch">t</span>
+          </h1>
+          <p class="hero-subtitle entry-description">443 同口复用 · 自托管节点与隐私基础设施控制面</p>
+        </div>
+        <div class="hero-aside">
+          <p class="hero-bio">零第三方依赖 · Python 标准库与原厂内核驱动</p>
+          <a class="hero-cta" href="/panel/">
+            <span>进入控制台</span>
+            <span class="cta-arrow" aria-hidden="true">↗</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="projects-section" id="projects" aria-labelledby="projects-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="projects-heading">核心能力</h2>
+          <div class="filter-bar" role="tablist" aria-label="按模块类别筛选" id="project-filters">
+            <span class="filter-indicator" id="filter-indicator" aria-hidden="true"></span>
+            <button class="filter-tab is-active" id="filter-all" type="button" role="tab" aria-selected="true" aria-controls="works-grid" tabindex="0" data-filter="all">
+              <span>全部</span><span class="filter-count" aria-hidden="true">5</span>
+            </button>
+            <button class="filter-tab" id="filter-public" type="button" role="tab" aria-selected="false" aria-controls="works-grid" tabindex="-1" data-filter="public">
+              <span>核心架构</span><span class="filter-count" aria-hidden="true">3</span>
+            </button>
+            <button class="filter-tab" id="filter-private" type="button" role="tab" aria-selected="false" aria-controls="works-grid" tabindex="-1" data-filter="private">
+              <span>运维模块</span><span class="filter-count" aria-hidden="true">2</span>
+            </button>
+          </div>
+        </div>
+        <p class="sr-only" id="filter-status" aria-live="polite" aria-atomic="true">当前显示全部 5 项能力</p>
+
+        <div class="works-grid" id="works-grid" role="tabpanel" aria-labelledby="filter-all">
+          <article class="work-card is-static" data-kind="public" data-accent="blue">
+            <div class="work-bg" aria-hidden="true"></div>
+            <div class="work-art" aria-hidden="true">
+              <svg viewBox="0 0 120 96">
+                <ellipse cx="64" cy="48" rx="46" ry="26" transform="rotate(-14 64 48)"/>
+                <ellipse cx="64" cy="48" rx="31" ry="17" transform="rotate(-14 64 48)" data-dash/>
+                <ellipse cx="64" cy="48" rx="16" ry="9" transform="rotate(-14 64 48)"/>
+                <path d="M18 76 L39 58 L54 53 L64 48"/>
+                <circle cx="64" cy="48" r="3" data-fill/>
+                <circle cx="39" cy="58" r="2" data-fill/>
+              </svg>
+            </div>
+            <div class="work-body">
+              <div class="work-head">
+                <h3>443 SNI 同口复用</h3>
+                <span class="work-access">Core</span>
+              </div>
+              <p class="work-desc">单一 443 端口按 SNI 分流网站、应用与节点流量，不新增任何暴露端口。</p>
+              <div class="work-foot">
+                <span class="work-meta">Nginx Stream · TLS 1.3 · HTTP/2</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="work-card is-static" data-kind="public" data-accent="indigo" data-flip>
+            <div class="work-bg" aria-hidden="true"></div>
+            <div class="work-art" aria-hidden="true">
+              <svg viewBox="0 0 120 96">
+                <path d="M26 20 V76"/>
+                <path d="M26 36 C48 36 52 54 74 54 H94"/>
+                <path d="M26 60 C46 60 56 32 78 32 H94" data-dash/>
+                <circle cx="26" cy="24" r="3.5" data-fill/>
+                <circle cx="26" cy="72" r="3.5"/>
+                <circle cx="78" cy="32" r="3.5"/>
+                <rect x="88" y="48" width="12" height="12" rx="3" transform="rotate(45 94 54)"/>
+              </svg>
+            </div>
+            <div class="work-body">
+              <div class="work-head">
+                <h3>三端订阅引擎</h3>
+                <span class="work-access">Core</span>
+              </div>
+              <p class="work-desc">统一生成 Mihomo、sing-box 与 Shadowrocket 订阅，离线通过双内核校验。</p>
+              <div class="work-foot">
+                <span class="work-meta">Mihomo · sing-box · Shadowrocket</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="work-card is-static" data-kind="public" data-accent="teal">
+            <div class="work-bg" aria-hidden="true"></div>
+            <div class="work-art" aria-hidden="true">
+              <svg viewBox="0 0 120 96">
+                <rect x="26" y="20" width="22" height="22" rx="4"/>
+                <rect x="54" y="20" width="22" height="22" rx="4"/>
+                <rect x="82" y="20" width="22" height="22" rx="4" data-dash/>
+                <rect x="26" y="48" width="22" height="22" rx="4" data-dash/>
+                <rect x="54" y="48" width="22" height="22" rx="4"/>
+                <rect x="82" y="48" width="22" height="22" rx="4"/>
+                <path d="M18 82 H104" data-dash/>
+                <circle cx="65" cy="31" r="3" data-fill/>
+              </svg>
+            </div>
+            <div class="work-body">
+              <div class="work-head">
+                <h3>加密灾备与演练</h3>
+                <span class="work-access">Core</span>
+              </div>
+              <p class="work-desc">整站配置与热备经认证加密归档，支持在独立命名空间完成零写入恢复演练。</p>
+              <div class="work-foot">
+                <span class="work-meta">AES-256 · Namespace Rehearsal</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="work-card is-static" data-kind="private" data-accent="slate" data-flip>
+            <div class="work-bg" aria-hidden="true"></div>
+            <div class="work-art" aria-hidden="true">
+              <svg viewBox="0 0 120 96">
+                <polygon points="62,14 96,34 96,68 62,86 28,68 28,34"/>
+                <path d="M62 14 V86" data-dash/>
+                <path d="M28 34 L96 68" data-dash/>
+                <path d="M96 34 L28 68" data-dash/>
+                <circle cx="62" cy="50" r="4" data-fill/>
+              </svg>
+            </div>
+            <div class="work-body">
+              <div class="work-head">
+                <h3>自托管应用栈</h3>
+                <span class="work-access">Ops</span>
+              </div>
+              <p class="work-desc">按需部署 Vaultwarden、ntfy 与统计服务，容器仅绑回环并复用 Certbot。</p>
+              <div class="work-foot">
+                <span class="work-meta">Docker · Loopback · Certbot</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="work-card is-span-wide" data-kind="private" data-accent="blue">
+            <div class="work-bg" aria-hidden="true"></div>
+            <div class="work-art" aria-hidden="true">
+              <svg viewBox="0 0 140 96">
+                <circle cx="28" cy="48" r="8"/>
+                <circle cx="76" cy="24" r="9"/>
+                <circle cx="76" cy="72" r="9" data-dash/>
+                <circle cx="120" cy="48" r="8"/>
+                <path d="M36 44 L67 28"/>
+                <path d="M36 52 L67 68" data-dash/>
+                <path d="M85 28 L112 44"/>
+                <path d="M85 68 L112 52" data-dash/>
+                <circle cx="76" cy="24" r="3" data-fill/>
+              </svg>
+            </div>
+            <div class="work-body">
+              <div class="work-head">
+                <h3>
+                  <a class="work-primary-link" href="/panel/">Veilport 控制台</a>
+                </h3>
+                <span class="work-arrow" aria-hidden="true">↗</span>
+              </div>
+              <p class="work-desc">多主机状态监测、用户流量与配额治理、跨机订阅分发与 TOTP 双重认证，本站点由其直接承载。</p>
+              <div class="work-foot">
+                <span class="work-meta">系统运维 · Python · Linux · MIT</span>
+                <a class="work-sub-link" href="/panel/">管理员控制台 ↗</a>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="quick-links-section" id="home-quick-links" hidden aria-labelledby="quick-links-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="quick-links-heading">快捷入口</h2>
+        </div>
+        <div class="quick-links-grid" id="home-quick-links-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="entry-footer">
+    <span id="home-footer-host">Veilport</span>
+    <span id="home-footer-note">Veilport · MIT License</span>
+  </footer>
+</body>
+</html>

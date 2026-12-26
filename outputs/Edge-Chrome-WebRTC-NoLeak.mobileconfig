@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PayloadContent</key>
+	<array>
+		<dict>
+			<key>PayloadContent</key>
+			<dict>
+				<key>com.microsoft.edgemac</key>
+				<dict>
+					<key>Forced</key>
+					<array>
+						<dict>
+							<key>mcx_preference_settings</key>
+							<dict>
+								<key>WebRtcLocalhostIpHandling</key>
+								<string>disable_non_proxied_udp</string>
+							</dict>
+						</dict>
+					</array>
+				</dict>
+				<key>com.google.Chrome</key>
+				<dict>
+					<key>Forced</key>
+					<array>
+						<dict>
+							<key>mcx_preference_settings</key>
+							<dict>
+								<key>WebRtcIPHandling</key>
+								<string>disable_non_proxied_udp</string>
+							</dict>
+						</dict>
+					</array>
+				</dict>
+			</dict>
+			<key>PayloadDescription</key>
+			<string>强制锁定 Microsoft Edge (WebRtcLocalhostIpHandling) 与 Google Chrome (WebRtcIPHandling) 为 disable_non_proxied_udp，防止非 TUN 代理下通过 WebRTC 暴露真实公网或局域网 IP。</string>
+			<key>PayloadDisplayName</key>
+			<string>Edge &amp; Chrome WebRTC 防泄露托管策略</string>
+			<key>PayloadIdentifier</key>
+			<string>dev.veilport.browser.webrtc-noleak.mcx</string>
+			<key>PayloadType</key>
+			<string>com.apple.ManagedClient.preferences</string>
+			<key>PayloadUUID</key>
+			<string>7E4C9A12-3B85-4F6D-9C21-8A05E6D4B311</string>
+			<key>PayloadVersion</key>
+			<integer>1</integer>
+		</dict>
+	</array>
+	<key>PayloadDescription</key>
+	<string>仅设置 Microsoft Edge 与 Google Chrome 的 WebRTC IP 策略为 disable_non_proxied_udp（零证书、零账号、可随时移除）。</string>
+	<key>PayloadDisplayName</key>
+	<string>Edge &amp; Chrome WebRTC 防泄露策略</string>
+	<key>PayloadIdentifier</key>
+	<string>dev.veilport.browser.webrtc-noleak</string>
+	<key>PayloadOrganization</key>
+	<string>Local Browser Privacy Policy</string>
+	<key>PayloadRemovalDisallowed</key>
+	<false/>
+	<key>PayloadScope</key>
+	<string>System</string>
+	<key>PayloadType</key>
+	<string>Configuration</string>
+	<key>PayloadUUID</key>
+	<string>2F8A6D40-9C13-4E7B-A510-4D92C1E8F700</string>
+	<key>PayloadVersion</key>
+	<integer>1</integer>
+</dict>
+</plist>
