@@ -293,6 +293,7 @@ REMOTE_FILES = [
     "/var/lib/vps-web/home.custom.html",
     "/var/lib/vps-web/alert-config.json",
     "/var/lib/vps-web/totp.json",
+    "/var/lib/vps-web/passkeys.json",
     "/var/lib/vps-web/audit.log.jsonl",
     "/etc/nginx/nginx.conf",
     "/etc/nginx/conf.d/vps-site.conf",
@@ -389,6 +390,7 @@ _SECRET_MEMBERS = frozenset({
     "var/lib/vps-web/home.custom.html",
     "var/lib/vps-web/alert-config.json",
     "var/lib/vps-web/totp.json",
+    "var/lib/vps-web/passkeys.json",
     "var/lib/vps-web/audit.log.jsonl",
     "opt/infra/.env",
     "opt/infra/.backup-passphrase",
@@ -403,6 +405,7 @@ OPTIONAL_WEB_DATA_MEMBERS = (
     "var/lib/vps-web/home.custom.html",
     "var/lib/vps-web/alert-config.json",
     "var/lib/vps-web/totp.json",
+    "var/lib/vps-web/passkeys.json",
     "var/lib/vps-web/audit.log.jsonl",
 )
 _WORLD_READ_PREFIXES = (

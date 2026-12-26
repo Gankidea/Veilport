@@ -53,6 +53,7 @@
 !/outputs/vps-control/remote.py
 !/outputs/vps-control/retirement.py
 !/outputs/vps-control/runtime_env.py
+!/outputs/vps-control/session_store.py
 !/outputs/vps-control/subscription_routes.py
 !/outputs/vps-control/terminal_session.py
 !/outputs/vps-control/totp_auth.py
@@ -92,6 +93,7 @@
 !/outputs/vps-control/web/ui-views.js
 !/outputs/vps-control/web/ui.js
 !/outputs/vps-control/web_access.py
+!/outputs/vps-control/webauthn_auth.py
 !/outputs/vps-control/启动面板.bat
 !/outputs/vps-control/启动面板.command
 !/outputs/vps-infra/backup-infra.sh.tmpl
@@ -130,6 +132,8 @@
 **/home-ui.json
 **/home.custom.html
 **/totp.json
+**/passkeys.json
+**/sessions.json
 **/audit.log.jsonl
 *登录*.txt
 *passphrase*

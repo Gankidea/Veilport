@@ -812,6 +812,181 @@ async function loadTotpStatus() {
   } catch {}
 }
 
+/* ---------- Passkey / WebAuthn Management ---------- */
+let passkeysState = [];
+let passkeyDeleteTargetId = '';
+
+function passkeyB64urlToBytes(str) {
+  const clean = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4);
+  const bin = atob(padded);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function passkeyBytesToB64url(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function updatePasskeyEnvironmentNotice() {
+  const hint = $('passkeys-env-hint');
+  const addBtn = $('passkey-add-btn');
+  const supported = Boolean(window.PublicKeyCredential && navigator.credentials?.create);
+  const secure = Boolean(window.isSecureContext);
+  if (!hint || !addBtn) return;
+  if (!supported) {
+    hint.textContent = '当前浏览器不支持 WebAuthn 通行密钥，请更换现代浏览器（Safari / Chrome / Edge）或继续使用密码登录。';
+    hint.hidden = false;
+    addBtn.disabled = true;
+    return;
+  }
+  if (!secure) {
+    hint.textContent = '当前页面未处于安全上下文（需要 HTTPS 域名或 localhost 访问），暂无法注册通行密钥。';
+    hint.hidden = false;
+    addBtn.disabled = true;
+    return;
+  }
+  hint.hidden = true;
+  hint.textContent = '';
+  addBtn.disabled = passkeysState.length >= 10;
+}
+
+function renderPasskeysList(items) {
+  passkeysState = Array.isArray(items) ? items : [];
+  const box = $('passkeys-list');
+  const pill = $('passkeys-count-pill');
+  if (pill) {
+    pill.textContent = passkeysState.length ? `已添加 ${passkeysState.length} 个` : '未添加';
+    pill.className = passkeysState.length ? 'pill ready' : 'pill neutral';
+  }
+  updatePasskeyEnvironmentNotice();
+  if (!box) return;
+  if (!passkeysState.length) {
+    box.replaceChildren(element('p', 'subtitle', '尚未添加通行密钥。添加后可在登录页一键使用 Touch ID / Face ID 免密登录。'));
+    return;
+  }
+  const nodes = passkeysState.map((pk) => {
+    const wrap = element('div', 'passkey-item');
+    const row = element('div', 'security-row');
+    const main = element('div', 'security-row-main');
+    const title = element('div', 'security-row-title');
+    title.append(element('strong', '', pk.name || '通行密钥'));
+    title.append(element('span', 'pill info passkey-alg-pill', pk.alg || 'ES256'));
+    if (pk.rp_id) title.append(element('code', 'audit-event-code', pk.rp_id));
+    main.append(title);
+    const lastUsedText = pk.last_used_at ? formatSecurityTime(pk.last_used_at) : '尚未使用';
+    main.append(element(
+      'span',
+      'security-row-meta',
+      `创建时间：${formatSecurityTime(pk.created_at)} · 最近使用：${lastUsedText}`
+    ));
+    row.append(main);
+
+    const ops = element('div', 'security-row-ops');
+    const delBtn = element('button', 'text-button danger', '删除');
+    delBtn.type = 'button';
+    delBtn.dataset.passkeyDeleteTrigger = pk.id;
+    delBtn.onclick = () => {
+      passkeyDeleteTargetId = passkeyDeleteTargetId === pk.id ? '' : pk.id;
+      renderPasskeysList(passkeysState);
+      if (passkeyDeleteTargetId) {
+        const pwdEl = box.querySelector('[data-passkey-delete-pwd]');
+        if (pwdEl) pwdEl.focus();
+      }
+    };
+    ops.append(delBtn);
+    row.append(ops);
+    wrap.append(row);
+
+    if (passkeyDeleteTargetId === pk.id) {
+      const confirmForm = element('form', 'passkey-delete-inline');
+      const label = element('label', 'passkey-delete-label', `删除「${pk.name || '通行密钥'}」需验证当前管理员密码`);
+      const pwdInput = document.createElement('input');
+      pwdInput.type = 'password';
+      pwdInput.name = 'current_password';
+      pwdInput.autocomplete = 'current-password';
+      pwdInput.maxLength = 256;
+      pwdInput.required = true;
+      pwdInput.placeholder = '输入当前管理员密码';
+      pwdInput.dataset.passkeyDeletePwd = pk.id;
+      label.append(pwdInput);
+      const errEl = element('p', 'passkey-inline-error');
+      errEl.setAttribute('role', 'alert');
+      errEl.hidden = true;
+      const actions = element('div', 'passkey-delete-actions');
+      const cancelBtn = element('button', 'text-button', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.onclick = () => {
+        passkeyDeleteTargetId = '';
+        renderPasskeysList(passkeysState);
+      };
+      const confirmBtn = element('button', 'button danger', '确认删除');
+      confirmBtn.type = 'submit';
+      actions.append(cancelBtn, confirmBtn);
+      confirmForm.append(label, errEl, actions);
+      confirmForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const pwd = pwdInput.value;
+        if (!pwd) {
+          errEl.textContent = '请输入当前管理员密码。';
+          errEl.hidden = false;
+          return;
+        }
+        errEl.hidden = true;
+        confirmBtn.disabled = true;
+        cancelBtn.disabled = true;
+        try {
+          const res = await api('/api/passkeys/delete', {id: pk.id, current_password: pwd});
+          passkeyDeleteTargetId = '';
+          renderPasskeysList(res.passkeys);
+          loadAuditLog().catch(() => {});
+          notice(`已删除通行密钥「${pk.name || '通行密钥'}」。`);
+        } catch (err) {
+          errEl.textContent = err?.message || '删除通行密钥失败，请核对密码后重试。';
+          errEl.hidden = false;
+          confirmBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      };
+      wrap.append(confirmForm);
+    }
+    return wrap;
+  });
+  box.replaceChildren(...nodes);
+}
+
+async function loadPasskeysList() {
+  if (!hosted || !$('passkeys-security-card')) return;
+  updatePasskeyEnvironmentNotice();
+  try {
+    const data = await apiGet('/api/passkeys');
+    renderPasskeysList(data.passkeys);
+  } catch (err) {
+    const box = $('passkeys-list');
+    if (box) box.replaceChildren(element('p', 'subtitle', err.message || '无法读取通行密钥列表。'));
+  }
+}
+
+function formatSessionTypeBadge(sess) {
+  if (sess && sess.remembered) {
+    const exp = Number(sess.expires_at || 0);
+    const remSec = Math.max(0, exp - Math.floor(Date.now() / 1000));
+    const remDays = Math.floor(remSec / 86400);
+    return {
+      cls: 'pill info session-type-pill',
+      text: remDays >= 1 ? `已记住本机（剩余 ${remDays} 天）` : '已记住本机（不足 1 天）',
+    };
+  }
+  return {
+    cls: 'pill neutral session-type-pill',
+    text: '临时会话（12 小时）',
+  };
+}
+
 function renderSessionsList(sessions) {
   const box = $('sessions-list');
   if (!box) return;
@@ -828,6 +1003,8 @@ function renderSessionsList(sessions) {
     const title = element('div', 'security-row-title');
     title.append(element('strong', '', sess.ua_summary || '未知设备'));
     if (sess.current) title.append(element('span', 'pill ready', '当前设备'));
+    const typeBadge = formatSessionTypeBadge(sess);
+    title.append(element('span', typeBadge.cls, typeBadge.text));
     main.append(title);
     main.append(element(
       'span',
@@ -912,7 +1089,7 @@ async function loadAuditLog() {
 async function refreshSecurityPanels() {
   const tasks = [loadAuditLog()];
   if (hosted) {
-    tasks.push(loadTotpStatus(), loadSessionsList());
+    tasks.push(loadTotpStatus(), loadPasskeysList(), loadSessionsList());
   }
   await Promise.allSettled(tasks);
 }
@@ -1041,6 +1218,85 @@ function bindSecurityPanelHandlers() {
         renderTotpStatus(res);
         loadAuditLog().catch(() => {});
       }, '已停用双重验证。');
+    };
+  }
+
+  const passkeyAddForm = $('passkey-add-form');
+  if (passkeyAddForm) {
+    updatePasskeyEnvironmentNotice();
+    passkeyAddForm.onsubmit = (e) => {
+      e.preventDefault();
+      if (!window.PublicKeyCredential || !window.isSecureContext || !navigator.credentials?.create) {
+        notice('当前环境不支持创建通行密钥，请使用支持 WebAuthn 的 HTTPS 域名或 localhost 访问。', true);
+        return;
+      }
+      const name = passkeyAddForm.elements.name.value.trim();
+      const currentPassword = passkeyAddForm.elements.current_password.value;
+      if (!currentPassword) {
+        notice('请先输入当前管理员密码。', true);
+        return;
+      }
+      work('正在创建并注册通行密钥', async () => {
+        const opt = await api('/api/passkeys/register/options', {
+          name: name || undefined,
+          current_password: currentPassword,
+        });
+        const pk = opt.publicKey;
+        const creationOptions = {
+          challenge: passkeyB64urlToBytes(pk.challenge),
+          rp: pk.rp,
+          user: {
+            id: passkeyB64urlToBytes(pk.user.id),
+            name: pk.user.name,
+            displayName: pk.user.displayName,
+          },
+          pubKeyCredParams: pk.pubKeyCredParams,
+          timeout: pk.timeout || 60000,
+          attestation: pk.attestation || 'none',
+          authenticatorSelection: pk.authenticatorSelection,
+          excludeCredentials: Array.isArray(pk.excludeCredentials)
+            ? pk.excludeCredentials.map((item) => ({
+                type: item.type || 'public-key',
+                id: passkeyB64urlToBytes(item.id),
+              }))
+            : [],
+        };
+        let created;
+        try {
+          created = await navigator.credentials.create({publicKey: creationOptions});
+        } catch (credErr) {
+          if (credErr && (credErr.name === 'NotAllowedError' || credErr.name === 'AbortError')) {
+            throw new Error('已取消通行密钥创建，可随时重新添加。');
+          }
+          if (credErr && credErr.name === 'InvalidStateError') {
+            throw new Error('当前设备已注册过此通行密钥，请勿重复添加。');
+          }
+          throw new Error(credErr?.message || '浏览器创建通行密钥失败，请重试。');
+        }
+        if (!created || !created.response) {
+          throw new Error('未获取到有效的通行密钥注册凭据。');
+        }
+        const transports = typeof created.response.getTransports === 'function'
+          ? created.response.getTransports()
+          : [];
+        const res = await api('/api/passkeys/register/verify', {
+          challenge_id: opt.challenge_id,
+          name: name || undefined,
+          credential: {
+            id: created.id,
+            rawId: passkeyBytesToB64url(created.rawId),
+            type: created.type,
+            response: {
+              clientDataJSON: passkeyBytesToB64url(created.response.clientDataJSON),
+              attestationObject: passkeyBytesToB64url(created.response.attestationObject),
+              transports,
+            },
+          },
+        });
+        passkeyAddForm.reset();
+        renderPasskeysList(res.passkeys);
+        loadAuditLog().catch(() => {});
+      }, '通行密钥已添加，下次登录可直接使用 Touch ID / Face ID。');
     };
   }
 

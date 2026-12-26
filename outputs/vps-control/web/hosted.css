@@ -406,7 +406,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; heig
   font-weight: 500;
   color: var(--ink-secondary);
 }
-#login-form input {
+#login-form input:not([type="checkbox"]) {
   width: 100%;
   min-height: 48px;
   border: 1px solid var(--line-strong);
@@ -417,11 +417,43 @@ html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; heig
   font-size: 15px;
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
-#login-form input:hover { border-color: var(--border-hover); }
-#login-form input:focus {
+#login-form input:not([type="checkbox"]):hover { border-color: var(--border-hover); }
+#login-form input:not([type="checkbox"]):focus {
   outline: none;
   border-color: var(--blue);
   box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.remember-field {
+  display: grid;
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+#login-form label.remember-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--text-body);
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+}
+#login-form label.remember-option input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--blue-fill);
+  cursor: pointer;
+}
+.remember-hint {
+  margin: 0;
+  padding-left: 28px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
 }
 .password-field {
   position: relative;
@@ -489,6 +521,62 @@ html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; heig
   line-height: 1.6;
 }
 
+.passkey-login-section {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+}
+.passkey-login-section[hidden] { display: none; }
+.passkey-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.passkey-divider::before,
+.passkey-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.passkey-login-btn {
+  width: 100%;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: var(--text-body);
+  font-weight: 560;
+  line-height: 1.35;
+  text-align: center;
+  cursor: pointer;
+}
+.passkey-login-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  transform: translateY(-1px);
+}
+.passkey-login-btn:active:not(:disabled) { transform: translateY(1px); }
+.passkey-login-btn:disabled { opacity: .65; cursor: wait; }
+.passkey-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .login-note {
   color: var(--muted);
   font-size: var(--text-sm);
@@ -516,7 +604,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; width: 0; heig
   .login-main { padding: 28px 16px 44px; }
   .login-box { padding: 28px 22px 24px; border-radius: 18px; }
   .login-box h1 { font-size: 24px; }
-  #login-form input { font-size: 16px; }
+  #login-form input:not([type="checkbox"]) { font-size: 16px; }
 }
 
 @media (max-width: 480px) {

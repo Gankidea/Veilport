@@ -170,14 +170,313 @@ $('revert-network').onclick = () => work('正在恢复网络原参数，节点�
   await perform('revert_network'); await refresh();
 }, '网络参数已恢复。');
 
-$('check-tls').onclick = () => work('正在检查伪装域名 TLS 1.3 握手', async () => {
-  const res = await perform('tls');
-  lastDiagLogsText = '';
+$('check-tls').onclick = () => {
+  resetDiagHealthReport();
+  return work('正在检查伪装域名 TLS 1.3 握手', async () => {
+    const res = await perform('tls');
+    lastDiagLogsText = '';
+    if ($('diag-log-toolbar')) $('diag-log-toolbar').hidden = true;
+    if ($('log-copy-btn')) $('log-copy-btn').disabled = true;
+    $('diag-output').hidden = false;
+    $('diag-output').textContent = `伪装域名 TLS 检查正常：版本 ${res.tls}，ALPN ${res.alpn || '默认'}`;
+  }, '伪装域名握手正常。');
+};
+
+function sanitizeDiagReason(err, fallback = '检查未完成，请稍后重试') {
+  const raw = String(err?.message || err || '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return raw ? raw.slice(0, 120) : fallback;
+}
+
+function buildDiagHealthReport(statusRes, tlsRes, xrayRes) {
+  const items = [];
+  const st = statusRes.status === 'fulfilled' ? statusRes.value : null;
+  const stErr = statusRes.status === 'rejected' ? sanitizeDiagReason(statusRes.reason, '无法读取主机运行状态') : '';
+
+  // 1. 核心服务状态
+  if (!st) {
+    items.push({
+      key: 'services',
+      title: '核心服务状态',
+      level: 'error',
+      summary: '状态读取失败',
+      detail: stErr,
+    });
+  } else if (!st.installed) {
+    items.push({
+      key: 'services',
+      title: '核心服务状态',
+      level: 'error',
+      summary: '尚未部署节点',
+      detail: '目标主机尚未安装代理服务，请先在概览页执行部署。',
+    });
+  } else if (!st.active) {
+    items.push({
+      key: 'services',
+      title: '核心服务状态',
+      level: 'error',
+      summary: '代理服务未运行',
+      detail: 'vps-xray 当前未处于活跃状态，请查看脱敏日志或重启代理服务。',
+    });
+  } else if (st.infra?.present && !st.infra.active) {
+    items.push({
+      key: 'services',
+      title: '核心服务状态',
+      level: 'warn',
+      summary: 'Xray 正常 · 基础服务异常',
+      detail: 'vps-xray 运行中，但宿主机 Nginx 或基础设施容器存在异常，请核对基础服务卡片。',
+    });
+  } else {
+    const extra = st.infra?.present
+      ? 'Nginx 统一反代与基础设施容器正常'
+      : (st.cert ? '站点 HTTPS 服务证书在线' : '独立节点监听正常');
+    items.push({
+      key: 'services',
+      title: '核心服务状态',
+      level: 'ok',
+      summary: 'Xray 服务运行正常',
+      detail: `vps-xray 活跃运行（${extra}）。`,
+    });
+  }
+
+  // 2. 伪装域名 TLS 握手
+  const sniName = st?.node?.sni || current?.node?.sni || '';
+  if (tlsRes.status === 'rejected') {
+    items.push({
+      key: 'tls',
+      title: '伪装域名 TLS 握手',
+      level: 'error',
+      summary: '握手检测失败',
+      detail: sanitizeDiagReason(tlsRes.reason, '无法与伪装域名完成 TLS 握手'),
+    });
+  } else {
+    const tlsData = tlsRes.value || {};
+    const tlsVer = String(tlsData.tls || '');
+    const alpn = tlsData.alpn || '默认';
+    if (tlsVer.includes('1.3')) {
+      items.push({
+        key: 'tls',
+        title: '伪装域名 TLS 握手',
+        level: 'ok',
+        summary: `${tlsVer} 握手通过`,
+        detail: `${sniName ? `伪装域名 ${sniName} ` : ''}实测握手正常（ALPN：${alpn}）。`,
+      });
+    } else {
+      items.push({
+        key: 'tls',
+        title: '伪装域名 TLS 握手',
+        level: 'warn',
+        summary: `协议版本：${tlsVer || '未知'}`,
+        detail: `${sniName ? `伪装域名 ${sniName} ` : ''}未协商至 TLS 1.3（ALPN：${alpn}），建议更换支持 TLS 1.3 的伪装域名。`,
+      });
+    }
+  }
+
+  // 3. TLS 证书余期（聚合主站、密码库及全部托管应用证书，按最短余期定级）
+  if (!st) {
+    items.push({
+      key: 'cert',
+      title: 'TLS 证书余期',
+      level: 'error',
+      summary: '无法读取证书状态',
+      detail: stErr,
+    });
+  } else {
+    const certs = [];
+    const seenDomains = new Set();
+    if (st.cert && Number.isFinite(Number(st.cert.days_left))) {
+      certs.push({label: '主站', shortLabel: '主站', days: Number(st.cert.days_left)});
+    }
+    const vaultDom = String(st.infra?.vault_domain || '').trim().toLowerCase();
+    if (st.infra?.vault_cert && Number.isFinite(Number(st.infra.vault_cert.days_left))) {
+      certs.push({
+        label: vaultDom ? `密码库 (${vaultDom})` : '密码库',
+        shortLabel: '密码库',
+        days: Number(st.infra.vault_cert.days_left),
+      });
+      if (vaultDom) seenDomains.add(vaultDom);
+    }
+    const infraDomains = Array.isArray(st.infra?.domains) ? st.infra.domains : [];
+    infraDomains.forEach((d) => {
+      if (!d || !d.cert || !Number.isFinite(Number(d.cert.days_left))) return;
+      const dom = String(d.domain || '').trim().toLowerCase();
+      if (dom && seenDomains.has(dom)) return;
+      if (dom) seenDomains.add(dom);
+      const label = d.domain || d.name || '托管应用';
+      const shortLabel = d.name || label;
+      certs.push({label, shortLabel, days: Number(d.cert.days_left)});
+    });
+    if (certs.length === 0) {
+      items.push({
+        key: 'cert',
+        title: 'TLS 证书余期',
+        level: 'ok',
+        badgeText: '无证书',
+        summary: '未配置站点证书',
+        detail: '当前主机未检测到站点或托管应用 HTTPS 证书（纯代理节点无需本地域名证书）。',
+      });
+    } else {
+      let minCert = certs[0];
+      for (const c of certs) {
+        if (c.days < minCert.days) minCert = c;
+      }
+      const minDays = minCert.days;
+      let level = 'ok';
+      let advice = '全部证书有效期充足（≥30 天）。';
+      if (minDays < 7) {
+        level = 'error';
+        advice = '存在剩余不足 7 天的证书，请立即排查 Certbot 自动续签任务。';
+      } else if (minDays < 30) {
+        level = 'warn';
+        advice = '存在余期 7–29 天的证书，请关注自动续签状态。';
+      }
+      const summary = certs.length === 1
+        ? `剩余 ${minDays} 天（${minCert.shortLabel}）`
+        : `最短剩余 ${minDays} 天（${minCert.shortLabel}，共 ${certs.length} 张）`;
+      const breakdown = certs.map((c) => `${c.label}：剩余 ${c.days} 天`).join('；');
+      items.push({
+        key: 'cert',
+        title: 'TLS 证书余期',
+        level,
+        summary,
+        detail: `${breakdown}。${advice}`,
+      });
+    }
+  }
+
+  // 4. Xray 内核与回滚保护
+  if (xrayRes.status === 'rejected') {
+    items.push({
+      key: 'xray',
+      title: 'Xray 内核与回滚保护',
+      level: 'error',
+      summary: '内核信息读取失败',
+      detail: sanitizeDiagReason(xrayRes.reason, '无法读取 Xray 内核版本与回滚备份状态'),
+    });
+  } else {
+    const xinfo = xrayRes.value || {};
+    const curVer = xinfo.current_version || st?.node?.version || '';
+    const hasBackup = Boolean(xinfo.has_backup);
+    const bakVer = xinfo.backup_version || '';
+    if (!curVer) {
+      items.push({
+        key: 'xray',
+        title: 'Xray 内核与回滚保护',
+        level: 'warn',
+        summary: '内核版本未知',
+        detail: hasBackup
+          ? `检测到回滚备份 ${bakVer || '.prev'}，但未能识别当前运行版本。`
+          : '未能识别当前 Xray 版本，且未检测到 .prev 回滚备份。',
+      });
+    } else if (hasBackup) {
+      items.push({
+        key: 'xray',
+        title: 'Xray 内核与回滚保护',
+        level: 'ok',
+        summary: `${curVer} · 已具备回滚备份`,
+        detail: `已检测到旧内核回滚文件 ${bakVer || '(.prev)'}，升级异常时可随时一键回滚。`,
+      });
+    } else {
+      items.push({
+        key: 'xray',
+        title: 'Xray 内核与回滚保护',
+        level: 'warn',
+        summary: `${curVer} · 暂无回滚备份`,
+        detail: '当前未检测到 .prev 回滚备份文件，执行在线安全升级后将自动留存上一版本。',
+      });
+    }
+  }
+
+  // 5. 系统资源水位
+  if (!st) {
+    items.push({
+      key: 'resources',
+      title: '系统资源水位',
+      level: 'error',
+      summary: '资源水位读取失败',
+      detail: stErr,
+    });
+  } else {
+    const memPct = st.memory_total > 0 ? Math.min(100, Math.max(0, (st.memory_used || 0) / st.memory_total * 100)) : null;
+    const diskPct = st.disk_total > 0 ? Math.min(100, Math.max(0, (st.disk_used || 0) / st.disk_total * 100)) : null;
+    const loadVal = Number.isFinite(Number(st.load)) ? Number(st.load) : null;
+    let level = 'ok';
+    if ((memPct !== null && memPct >= 90) || (diskPct !== null && diskPct >= 90) || (loadVal !== null && loadVal >= 4.0)) {
+      level = 'error';
+    } else if ((memPct !== null && memPct >= 80) || (diskPct !== null && diskPct >= 80) || (loadVal !== null && loadVal >= 2.0)) {
+      level = 'warn';
+    }
+    const memText = memPct !== null ? `${memPct.toFixed(0)}%` : '—';
+    const diskText = diskPct !== null ? `${diskPct.toFixed(0)}%` : '—';
+    const loadText = loadVal !== null ? loadVal.toFixed(2) : '—';
+    items.push({
+      key: 'resources',
+      title: '系统资源水位',
+      level,
+      summary: `内存 ${memText} · 磁盘 ${diskText} · 负载 ${loadText}`,
+      detail: `已用内存 ${formatStorageBytes(st.memory_used)} / ${formatStorageBytes(st.memory_total)}，已用磁盘 ${formatStorageBytes(st.disk_used)} / ${formatStorageBytes(st.disk_total)}（阈值：内存/磁盘 ≥80% 关注、≥90% 告警；负载 ≥2.0 关注、≥4.0 告警）。`,
+    });
+  }
+
+  const counts = {
+    ok: items.filter(i => i.level === 'ok').length,
+    warn: items.filter(i => i.level === 'warn').length,
+    error: items.filter(i => i.level === 'error').length,
+  };
+  const overall = counts.error > 0 ? 'error' : (counts.warn > 0 ? 'warn' : 'ok');
+  return {
+    overall,
+    counts,
+    checkedAt: new Date().toLocaleTimeString('zh-CN', {hour12: false}),
+    items,
+  };
+}
+
+async function runDiagHealthCheck() {
+  if (!selected || !current?.installed || diagHealthRunning) return;
+  const reqHost = selected;
+  const epoch = ++diagHealthEpoch;
+  diagHealthRunning = true;
+  const btn = $('diag-health-check-btn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '正在执行全面体检…';
+  }
   if ($('diag-log-toolbar')) $('diag-log-toolbar').hidden = true;
-  if ($('log-copy-btn')) $('log-copy-btn').disabled = true;
-  $('diag-output').hidden = false;
-  $('diag-output').textContent = `伪装域名 TLS 检查正常：版本 ${res.tls}，ALPN ${res.alpn || '默认'}`;
-}, '伪装域名握手正常。');
+  if ($('diag-output')) $('diag-output').hidden = true;
+  const reportBox = $('diag-health-report');
+  if (reportBox) {
+    reportBox.hidden = false;
+    reportBox.replaceChildren(element('p', 'diag-health-loading', '正在执行全面体检…'));
+  }
+  try {
+    const statusTask = perform('status_readonly', {}, reqHost).catch((err) => {
+      if (typeof isReadonlyUnsupportedError === 'function' && isReadonlyUnsupportedError(err)) {
+        return perform('status', {}, reqHost);
+      }
+      throw err;
+    });
+    const [statusRes, tlsRes, xrayRes] = await Promise.allSettled([
+      statusTask,
+      perform('tls', {}, reqHost),
+      perform('xray_version_info', {check_latest: false}, reqHost),
+    ]);
+    if (epoch !== diagHealthEpoch || reqHost !== selected) return;
+    const report = buildDiagHealthReport(statusRes, tlsRes, xrayRes);
+    renderDiagHealthReport(report);
+  } finally {
+    if (epoch === diagHealthEpoch) {
+      diagHealthRunning = false;
+      if (btn) btn.textContent = '一键全面体检';
+      availability();
+    }
+  }
+}
+
+if ($('diag-health-check-btn')) {
+  $('diag-health-check-btn').onclick = () => {
+    runDiagHealthCheck();
+  };
+}
 
 let diagLogLines = 50;
 let diagLogLevel = 'all';
@@ -238,10 +537,13 @@ async function fetchDiagLogs({silentNotice = false} = {}) {
   }
 }
 
-$('view-logs').onclick = () => work('正在读取脱敏运行日志', async () => {
-  syncDiagLogControls();
-  await fetchDiagLogs();
-});
+$('view-logs').onclick = () => {
+  resetDiagHealthReport();
+  return work('正在读取脱敏运行日志', async () => {
+    syncDiagLogControls();
+    await fetchDiagLogs();
+  });
+};
 
 if ($('log-lines-group')) {
   const selectLines = (btn) => {
@@ -305,6 +607,7 @@ if ($('log-copy-btn')) {
 
 $('restart-service').onclick = () => {
   if (!confirm('确认重启代理服务（vps-xray）？现有连接会短暂重连，网站不受影响。')) return;
+  resetDiagHealthReport();
   work('正在重启代理服务', async () => {
     renderStatus(await perform('restart'));
   }, '代理服务已重启并恢复监听。');
@@ -602,6 +905,9 @@ function initializeEnrollment() {
       hosts = result.hosts;
       pendingEnrollments = result.pending_enrollments || [];
       selected = added.id;
+      saveSelectedHost(selected);
+      resetUserFilters();
+      resetDiagHealthReport();
       current = null;
       enrollmentResult = {id: added.id, firstSite};
       enrollStep = 'followup';
@@ -770,6 +1076,40 @@ if (hosted) {
 }
 
 if (typeof bindPanelPrefsHandlers === 'function') bindPanelPrefsHandlers();
+const userSearchInput = $('user-search-input');
+const userSearchClear = $('user-search-clear');
+if (userSearchInput) {
+  userSearchInput.addEventListener('input', (e) => {
+    userSearchQuery = e.target.value || '';
+    if (userSearchClear) userSearchClear.hidden = !userSearchQuery;
+    renderUsers();
+  });
+}
+if (userSearchClear) {
+  userSearchClear.onclick = () => {
+    userSearchQuery = '';
+    if (userSearchInput) {
+      userSearchInput.value = '';
+      userSearchInput.focus();
+    }
+    userSearchClear.hidden = true;
+    renderUsers();
+  };
+}
+const userStatusGroup = $('user-status-filter');
+if (userStatusGroup) {
+  const selectUserStatus = (btn) => {
+    userStatusFilter = btn.dataset.userStatus || 'all';
+    syncUserFilterControls();
+    renderUsers();
+  };
+  userStatusGroup.querySelectorAll('[data-user-status]').forEach((btn) => {
+    btn.addEventListener('click', () => selectUserStatus(btn));
+  });
+  if (typeof bindSegGroupKeyboard === 'function') {
+    bindSegGroupKeyboard(userStatusGroup, '[data-user-status]', selectUserStatus);
+  }
+}
 const usageUnitGroup = $('usage-unit-select');
 if (usageUnitGroup) {
   if (typeof syncTrafficUnitControl === 'function') syncTrafficUnitControl();

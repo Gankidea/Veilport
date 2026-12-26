@@ -74,6 +74,8 @@ Layer 1 — 纯存储配置与领域服务层（零跨层反向依赖）
   │   ├── home_ui.py            (公开主页可视化编辑与入口显隐配置；hosted.py 另支持 `/var/lib/vps-web/home.custom.html` 外置静态页覆盖，升级零覆盖且随整站灾备自动携带)
   │   ├── alert_config.py       (ntfy 告警配置、SSRF 防护与 5 场景纯离线模拟)
   │   ├── totp_auth.py          (零依赖 RFC 6238 TOTP 2FA、防重放与 scrypt 一次性恢复码)
+  │   ├── webauthn_auth.py      (零依赖 Passkey / WebAuthn：RFC 8949 CBOR、ES256/RS256 SPKI、OpenSSL 验签与 0600 Fail-Closed 公钥库，纳入整站加密离机备份)
+  │   ├── session_store.py      (记住本机 30 天持久化安全会话，0600 仅存令牌 SHA-256 哈希，严格排除出整站加密离机备份)
   │   └── audit_log.py          (500 条有界脱敏 JSONL 安全审计日志)
   └─ 领域服务与灾备事务子层
       ├── host_store.py         (主机清单、固定指纹、ControlMaster 复用、SSH 寻钥/执行与开通解析)
@@ -115,7 +117,7 @@ Layer 3 — 前端原生分层（outputs/vps-control/web/，零构建有序加�
 
 1. **统一打包清单**：`outputs/vps-control/release_manifest.py` 的 `panel_runtime_files()` 是面板后端模块与前端静态资源的唯一打包真相源。
 2. **前后端静态资源同步**：`web/index.html` 与 `web/home.html` 引用的全部静态资源必须同时存在于 `web/`、纳入 `release_manifest.panel_runtime_files()`，并由 `app.py`、`hosted.py` 与 `work/update_panel.py` 同步托管与复验。
-3. **整站备份/恢复数据同步契约**：任何新增 `/etc/vps-control/*.json` 或 `/var/lib/vps-web/*.json`（含 `site.json`）持久化状态文件，必须同步登记到 `release_manifest.py`、`disaster_archive.py` 与 `restore_service.py`。
+3. **整站备份/恢复数据同步契约**：任何新增 `/etc/vps-control/*.json` 或 `/var/lib/vps-web/*.json`（含 `site.json`、`totp.json`、`passkeys.json` 等仅存公钥或持久化状态的文件）持久化状态文件，必须同步登记到 `release_manifest.py`、`disaster_archive.py` 与 `restore_service.py` 并钳位 `0600` 权限；仅设备本地登录态文件 `/var/lib/vps-web/sessions.json` 刻意排除出整站加密离机备份与恢复清单，防止跨机恢复继承旧设备会话。
 4. **Nginx 配置通用化与 Debian 12/13 适配**：所有站点/Stream 配置定位均支持按内容自动探测；凡生成 127.0.0.1:8443 HTTPS 配置的脚本均按目标机 `nginx -v` 动态选择 `http2 on;`（`>= 1.25.1`）或 `listen 127.0.0.1:8443 ssl http2;`（`< 1.25.1`）。
 
 ---

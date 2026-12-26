@@ -1246,6 +1246,8 @@ def run_hosted_verification(cdp):
                     [".wordmark", 4.5],
                     [".login-symbol", 4.5],
                     [".login-box h1", 4.5],
+                    [".remember-option", 4.5],
+                    [".remember-hint", 4.5],
                     ["#login-form button[type=\"submit\"]", 4.5],
                     [".entry-link", 4.5],
                     [".theme-opt.is-active", 4.5],
@@ -2091,6 +2093,11 @@ def run_multi_host_usage_math(cdp, downloads):
             {"id": "site_a", "name": "美国西雅图 5000 Mbps", "host": "192.0.2.18", "port": 2222, "user": "root", "local": True},
             {"id": "site_b", "name": "美国洛杉矶 100 Mbps", "host": "192.0.2.19", "port": 22, "user": "root", "host_key_alias": "dg"},
         ]
+        xray_check_latest_calls = []
+        fail_tls_once = [False]
+        delay_tls_once = [0.0]
+        status_cert_override = [None]
+        status_infra_override = [None]
 
         def fake_ssh(host, req):
             action = req.get("action")
@@ -2113,7 +2120,7 @@ def run_multi_host_usage_math(cdp, downloads):
                 for u in node["users"]:
                     u["has_subscription"] = bool(u.pop("subscription_token", None))
                 node.pop("private_key", None)
-                return {
+                status_payload = {
                     "installed": True, "active": True, "os": "Debian 13", "uptime_seconds": 86400,
                     "memory_total": 1024**3, "memory_used": 256*1024**2, "disk_total": 10*1024**3, "disk_used": 2*1024**3,
                     "load": 0.05, "network": {"congestion_control": "bbr", "can_revert": False},
@@ -2123,6 +2130,12 @@ def run_multi_host_usage_math(cdp, downloads):
                     },
                     "node": node, "usage_summary": summary,
                 }
+                if hid == "site_a":
+                    if status_cert_override[0] is not None:
+                        status_payload["cert"] = copy.deepcopy(status_cert_override[0])
+                    if status_infra_override[0] is not None:
+                        status_payload["infra"] = copy.deepcopy(status_infra_override[0])
+                return status_payload
             if action == "set_automation_policy":
                 target_node = site_a_node if hid == "site_a" else site_b_node
                 if "auto_enforce_limits" in req:
@@ -2167,6 +2180,7 @@ def run_multi_host_usage_math(cdp, downloads):
                 cur_v = target_node.get("version") or "v26.1.1"
                 bak_v = target_node.get("_backup_version") or "v25.12.1"
                 check_latest = bool(req.get("check_latest"))
+                xray_check_latest_calls.append(check_latest)
                 return {
                     "current_version": cur_v,
                     "arch": "x86_64",
@@ -2216,6 +2230,13 @@ def run_multi_host_usage_math(cdp, downloads):
                 target_node["outbound_routing"] = app.remote.sanitize_outbound_routing(validated)
                 return fake_ssh(host, {"action": "status"})
             if action == "tls":
+                if delay_tls_once[0] > 0:
+                    d_sec = delay_tls_once[0]
+                    delay_tls_once[0] = 0.0
+                    time.sleep(d_sec)
+                if fail_tls_once[0]:
+                    fail_tls_once[0] = False
+                    raise RuntimeError("模拟 TLS 握手超时")
                 return {"tls": "TLSv1.3", "alpn": "h2"}
             if action == "logs":
                 n_lines = int(req.get("lines", 50) or 50)
@@ -3632,6 +3653,312 @@ def run_multi_host_usage_math(cdp, downloads):
                 ], "phase3-outbound-routing")
                 print("PHASE3_OPS_TOOLS_UI_OK")
 
+                # Stage 1 UX Pack E2E: Remember-Me 30d + restart, Remember last host, Users search/filter, Diagnostic health check
+                # 1) Remember-Me checkbox default unchecked -> check & login -> simulated restart -> stays logged in + session badge
+                cdp.eval("document.getElementById('logout').click()")
+                wait_until(cdp, "location.pathname === '/panel/login' && Boolean(document.getElementById('remember'))", "login page for remember-me test")
+                assert cdp.eval("document.getElementById('remember').checked === false"), "remember checkbox must default unchecked"
+                check_theme_contrast(cdp, [
+                    [".remember-option", 4.5],
+                    [".remember-hint", 4.5],
+                ], "stage1-login-remember")
+                cdp.eval("""(() => {
+                    const f = document.getElementById('login-form');
+                    f.elements.username.value = 'admin';
+                    f.elements.password.value = 'InitPass1234';
+                    document.getElementById('remember').checked = true;
+                    f.requestSubmit();
+                })()""")
+                wait_until(cdp, "location.pathname === '/panel/' && typeof busy !== 'undefined' && !busy && document.getElementById('users-list')?.children.length > 0", "logged in with remember=true")
+                assert (data_dir / "sessions.json").is_file(), "sessions.json must be written on remembered login"
+                # Simulate process restart: reset in-memory SESSIONS + hydration marker and reload browser
+                hosted.reset_sessions_cache()
+                cdp.call("Page.reload", {"ignoreCache": True})
+                wait_until(cdp, "location.pathname === '/panel/' && typeof busy !== 'undefined' && !busy && document.getElementById('users-list')?.children.length > 0", "remembered session survived restart reload")
+                cdp.eval("view('settings'); setSettingsTab('billing');")
+                wait_until(cdp, "document.getElementById('sessions-list').innerText.includes('已记住本机')", "remembered session badge rendered")
+                sess_badge_text = cdp.eval("document.querySelector('#sessions-list .session-type-pill')?.textContent || ''")
+                assert "已记住本机" in sess_badge_text, sess_badge_text
+                check_theme_contrast(cdp, [
+                    ["#sessions-list .session-type-pill", 4.5],
+                ], "stage1-remembered-session-pill")
+
+                # 2) Remember last selected host (veilport-selected-host) + deleted host fallback
+                cdp.eval("view('overview'); changeHost('site_b', false);")
+                wait_until(cdp, "!busy && selected === 'site_b'", "switched to site_b")
+                assert cdp.eval("localStorage.getItem('veilport-selected-host')") == "site_b"
+                cdp.call("Page.reload", {"ignoreCache": False})
+                wait_until(cdp, "typeof busy !== 'undefined' && !busy && typeof selected !== 'undefined' && selected === 'site_b' && document.getElementById('overview-host-name')?.textContent.includes('洛杉矶')", "reloaded restored site_b")
+                # Fallback when stored host ID no longer exists
+                cdp.eval("localStorage.setItem('veilport-selected-host', 'deleted-host-id')")
+                cdp.call("Page.reload", {"ignoreCache": False})
+                wait_until(cdp, "typeof busy !== 'undefined' && !busy && typeof selected !== 'undefined' && selected === 'site_a' && localStorage.getItem('veilport-selected-host') === 'site_a'", "fallback to first host when saved host deleted")
+
+                # 3) Users search (name & note), clear button, status seg-group + keyboard nav, empty state + reset, host switch reset
+                orig_site_a_users = copy.deepcopy(site_a_node["users"])
+                try:
+                    site_a_node["users"].append({
+                        "id": "33333333-3333-4333-8333-333333333333",
+                        "name": "停用测试机",
+                        "note": "人工停用备注",
+                        "enabled": False,
+                        "monitor": True,
+                        "subscription_token": "E" * 43,
+                        "quota_gb": 0,
+                        "expires_at": None,
+                        "usage": {"uplink": 0, "downlink": 0, "last_seen": None, "online": 0, "today_total": 0, "last_24h_total": 0, "last_7d_total": 0},
+                    })
+                    site_a_node["users"].append({
+                        "id": "44444444-4444-4444-8444-444444444444",
+                        "name": "熔断测试机",
+                        "note": "超额自动熔断",
+                        "enabled": True,
+                        "enforced_suspended": True,
+                        "enforced_reason": "quota",
+                        "monitor": True,
+                        "subscription_token": "F" * 43,
+                        "quota_gb": 10,
+                        "expires_at": None,
+                        "usage": {"uplink": 0, "downlink": 0, "last_seen": None, "online": 0, "today_total": 0, "last_24h_total": 0, "last_7d_total": 0},
+                    })
+                    cdp.eval("refresh();")
+                    wait_until(cdp, "!busy && (configurationStatus()?.node?.users || []).length === 4", "4 users loaded for filter test")
+                    cdp.eval("view('users');")
+                    wait_until(cdp, "document.getElementById('users-filter-count').textContent === '显示 4 / 4 位用户'", "users filter count 4/4")
+                    uf_res = cdp.eval("""(() => {
+                        const input = document.getElementById('user-search-input');
+                        const clearBtn = document.getElementById('user-search-clear');
+                        const setInput = (val) => {
+                            input.value = val;
+                            input.dispatchEvent(new Event('input', {bubbles: true}));
+                        };
+                        const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true, cancelable: true}));
+                        // Search by name
+                        setInput('家人');
+                        const byNameCount = document.getElementById('users-filter-count').textContent;
+                        const clearVisible = !clearBtn.hidden;
+                        // Search by note (case-insensitive)
+                        setInput('主力机');
+                        const byNoteText = document.getElementById('users-list').innerText;
+                        // Clear button
+                        clearBtn.click();
+                        const afterClearCount = document.getElementById('users-filter-count').textContent;
+                        const clearHidden = clearBtn.hidden;
+                        // Status filter via keyboard navigation: all -> online -> disabled -> suspended -> Home(all)
+                        const allBtn = document.querySelector('#user-status-filter [data-user-status="all"]');
+                        allBtn.focus();
+                        key(allBtn, 'ArrowRight');
+                        const onlineVal = document.getElementById('user-status-filter').dataset.value;
+                        const onlineCount = document.getElementById('users-filter-count').textContent;
+                        const onlineBtn = document.querySelector('#user-status-filter [data-user-status="online"]');
+                        key(onlineBtn, 'ArrowRight');
+                        const disabledVal = document.getElementById('user-status-filter').dataset.value;
+                        const disabledText = document.getElementById('users-list').innerText;
+                        const disabledBtn = document.querySelector('#user-status-filter [data-user-status="disabled"]');
+                        key(disabledBtn, 'ArrowRight');
+                        const suspendedVal = document.getElementById('user-status-filter').dataset.value;
+                        const suspendedText = document.getElementById('users-list').innerText;
+                        const suspendedBtn = document.querySelector('#user-status-filter [data-user-status="suspended"]');
+                        key(suspendedBtn, 'Home');
+                        const homeVal = document.getElementById('user-status-filter').dataset.value;
+                        // Empty state & reset button
+                        setInput('NO_MATCH_USER_999');
+                        const emptyText = document.getElementById('users-list').innerText;
+                        document.getElementById('users-filter-reset').click();
+                        const afterResetCount = document.getElementById('users-filter-count').textContent;
+                        return {
+                            byNameCount, clearVisible, byNoteText, afterClearCount, clearHidden,
+                            onlineVal, onlineCount, disabledVal, disabledText, suspendedVal, suspendedText,
+                            homeVal, emptyText, afterResetCount,
+                        };
+                    })()""")
+                    assert uf_res["byNameCount"] == "显示 1 / 4 位用户" and uf_res["clearVisible"] is True, uf_res
+                    assert "我的" in uf_res["byNoteText"] and "家人" not in uf_res["byNoteText"], uf_res
+                    assert uf_res["afterClearCount"] == "显示 4 / 4 位用户" and uf_res["clearHidden"] is True, uf_res
+                    assert uf_res["onlineVal"] == "online" and uf_res["onlineCount"] == "显示 1 / 4 位用户", uf_res
+                    assert uf_res["disabledVal"] == "disabled" and "停用测试机" in uf_res["disabledText"] and "熔断测试机" not in uf_res["disabledText"], uf_res
+                    assert uf_res["suspendedVal"] == "suspended" and "熔断测试机" in uf_res["suspendedText"] and "停用测试机" not in uf_res["suspendedText"], uf_res
+                    assert uf_res["homeVal"] == "all", uf_res
+                    assert "当前筛选条件下暂无匹配用户" in uf_res["emptyText"], uf_res
+                    assert uf_res["afterResetCount"] == "显示 4 / 4 位用户", uf_res
+                    check_theme_contrast(cdp, [
+                        ["#user-status-filter .seg-btn.active", 4.5],
+                        ["#user-status-filter .seg-btn:not(.active)", 4.5],
+                        ["#users-filter-count", 4.5],
+                    ], "stage1-users-filter")
+                    # Host switch resets user filters
+                    cdp.eval("""(() => {
+                        const input = document.getElementById('user-search-input');
+                        input.value = '我的';
+                        input.dispatchEvent(new Event('input', {bubbles: true}));
+                        document.querySelector('#user-status-filter [data-user-status="disabled"]').click();
+                        changeHost('site_b', false);
+                    })()""")
+                    wait_until(cdp, "!busy && selected === 'site_b'", "host switched to verify user filter reset")
+                    assert cdp.eval("document.getElementById('user-search-input').value") == ""
+                    assert cdp.eval("document.getElementById('user-status-filter').dataset.value") == "all"
+                finally:
+                    site_a_node["users"] = orig_site_a_users
+                    cdp.eval("changeHost('site_a', false);")
+                    wait_until(cdp, "!busy && selected === 'site_a' && (configurationStatus()?.node?.users || []).length === 2", "restored site_a users")
+
+                # 4) Diagnostic one-click comprehensive health check (5 dimensions, check_latest=false, partial failure tolerance, host switch clear)
+                cdp.eval("view('overview');")
+                xray_check_latest_calls.clear()
+                cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                wait_until(
+                    cdp,
+                    "!document.getElementById('diag-health-report').hidden && document.querySelectorAll('#diag-health-report .diag-health-item').length === 5 && !document.getElementById('diag-health-check-btn').disabled",
+                    "diag health check 5 dimensions rendered",
+                )
+                assert xray_check_latest_calls == [False], f"health check must call xray_version_info with check_latest=False: {xray_check_latest_calls}"
+                hc_ok = cdp.eval("""({
+                    keys: [...document.querySelectorAll('#diag-health-report .diag-health-item')].map(el => el.dataset.healthKey),
+                    headText: document.querySelector('#diag-health-report .diag-health-head').innerText,
+                    logToolbarHidden: document.getElementById('diag-log-toolbar').hidden,
+                })""")
+                assert hc_ok["keys"] == ["services", "tls", "cert", "xray", "resources"], hc_ok
+                assert "全面体检报告" in hc_ok["headText"] and "全部正常" in hc_ok["headText"], hc_ok
+                assert hc_ok["logToolbarHidden"] is True, hc_ok
+                check_theme_contrast(cdp, [
+                    ["#diag-health-report .diag-health-title strong", 4.5],
+                    ["#diag-health-report .diag-health-meta", 4.5],
+                    ["#diag-health-report .diag-health-summary", 4.5],
+                    ["#diag-health-report .diag-health-detail", 4.5],
+                    ["#diag-health-report .pill", 4.5],
+                ], "stage1-diag-health-report")
+
+                # Partial failure tolerance: TLS fails while other 4 items still render cleanly
+                fail_tls_once[0] = True
+                cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                wait_until(
+                    cdp,
+                    "!document.getElementById('diag-health-check-btn').disabled && document.querySelector('#diag-health-report [data-health-key=\"tls\"]')?.dataset.healthLevel === 'error'",
+                    "diag health partial failure rendered",
+                )
+                hc_fail = cdp.eval("""({
+                    count: document.querySelectorAll('#diag-health-report .diag-health-item').length,
+                    headText: document.querySelector('#diag-health-report .diag-health-head').innerText,
+                    tlsDetail: document.querySelector('#diag-health-report [data-health-key="tls"] .diag-health-detail').textContent,
+                    svcLevel: document.querySelector('#diag-health-report [data-health-key="services"]').dataset.healthLevel,
+                })""")
+                assert hc_fail["count"] == 5 and "发现异常" in hc_fail["headText"], hc_fail
+                assert "模拟 TLS 握手超时" in hc_fail["tlsDetail"] and hc_fail["svcLevel"] == "ok", hc_fail
+                check_theme_contrast(cdp, [
+                    ["#diag-health-report .pill.danger", 4.5],
+                ], "stage1-diag-health-error-pill")
+
+                # P1-2: Multi-cert aggregation (main 60d + vault 3d + ntfy 20d -> error with shortest 3d, no contradiction)
+                try:
+                    status_cert_override[0] = {"days_left": 60}
+                    status_infra_override[0] = {
+                        "present": True,
+                        "active": True,
+                        "docker_active": True,
+                        "mode": "nginx",
+                        "vault_domain": "vault.example.com",
+                        "vault_cert": {"days_left": 3, "source": "certbot"},
+                        "domains": [
+                            {"name": "vault", "domain": "vault.example.com", "cert": {"days_left": 3}},
+                            {"name": "ntfy", "domain": "notify.example.com", "cert": {"days_left": 20}},
+                        ],
+                        "containers": [],
+                        "backup_timer_active": True,
+                        "certbot_timer_active": True,
+                    }
+                    app._STATUS_READONLY_CACHE.clear()
+                    cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                    wait_until(
+                        cdp,
+                        "!document.getElementById('diag-health-check-btn').disabled && document.querySelector('#diag-health-report [data-health-key=\"cert\"]')?.dataset.healthLevel === 'error'",
+                        "multi-cert shortest expiry rendered",
+                    )
+                    mc_res = cdp.eval("""({
+                        head: document.querySelector('#diag-health-report .diag-health-head').innerText,
+                        summary: document.querySelector('#diag-health-report [data-health-key="cert"] .diag-health-summary').textContent,
+                        detail: document.querySelector('#diag-health-report [data-health-key="cert"] .diag-health-detail').textContent,
+                    })""")
+                    assert "发现异常" in mc_res["head"], mc_res
+                    assert "最短剩余 3 天" in mc_res["summary"] and "共 3 张" in mc_res["summary"], mc_res
+                    assert "主站：剩余 60 天" in mc_res["detail"] and "密码库 (vault.example.com)：剩余 3 天" in mc_res["detail"] and "notify.example.com：剩余 20 天" in mc_res["detail"], mc_res
+
+                    # P1-2: No main site cert, but managed app cert exists (15d -> warn)
+                    status_cert_override[0] = None
+                    status_infra_override[0] = {
+                        "present": True,
+                        "active": True,
+                        "docker_active": True,
+                        "mode": "nginx",
+                        "vault_domain": "",
+                        "vault_cert": None,
+                        "domains": [
+                            {"name": "ntfy", "domain": "notify.example.com", "cert": {"days_left": 15}},
+                        ],
+                        "containers": [],
+                        "backup_timer_active": True,
+                        "certbot_timer_active": True,
+                    }
+                    app._STATUS_READONLY_CACHE.clear()
+                    cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                    wait_until(
+                        cdp,
+                        "!document.getElementById('diag-health-check-btn').disabled && document.querySelector('#diag-health-report [data-health-key=\"cert\"]')?.dataset.healthLevel === 'warn'",
+                        "managed-app-only cert rendered",
+                    )
+                    app_cert_res = cdp.eval("""({
+                        summary: document.querySelector('#diag-health-report [data-health-key="cert"] .diag-health-summary').textContent,
+                        detail: document.querySelector('#diag-health-report [data-health-key="cert"] .diag-health-detail').textContent,
+                    })""")
+                    assert "剩余 15 天（ntfy）" in app_cert_res["summary"], app_cert_res
+                    assert "notify.example.com：剩余 15 天" in app_cert_res["detail"], app_cert_res
+                finally:
+                    status_cert_override[0] = None
+                    status_infra_override[0] = None
+                    app._STATUS_READONLY_CACHE.clear()
+
+                # P1-1 & P2-4: In-flight health check cancelled cleanly by #view-logs (no stale overwrite, Chinese ellipsis shown)
+                delay_tls_once[0] = 0.6
+                race_res = cdp.eval("""(async () => {
+                    document.getElementById('diag-health-check-btn').click();
+                    const loadingBtnText = document.getElementById('diag-health-check-btn').textContent;
+                    const loadingBoxText = document.getElementById('diag-health-report').textContent;
+                    await new Promise(r => setTimeout(r, 80));
+                    document.getElementById('view-logs').click();
+                    for (let i = 0; i < 60 && busy; i++) await new Promise(r => setTimeout(r, 25));
+                    // Wait beyond the delayed TLS response to confirm stale health check does NOT overwrite logs
+                    await new Promise(r => setTimeout(r, 750));
+                    return {
+                        loadingBtnText,
+                        loadingBoxText,
+                        reportHidden: document.getElementById('diag-health-report').hidden,
+                        reportChildren: document.getElementById('diag-health-report').children.length,
+                        logToolbarHidden: document.getElementById('diag-log-toolbar').hidden,
+                        btnTextAfter: document.getElementById('diag-health-check-btn').textContent,
+                        btnDisabledAfter: document.getElementById('diag-health-check-btn').disabled,
+                    };
+                })()""")
+                assert race_res["loadingBtnText"] == "正在执行全面体检…", race_res
+                assert race_res["loadingBoxText"] == "正在执行全面体检…", race_res
+                assert race_res["reportHidden"] is True and race_res["reportChildren"] == 0, race_res
+                assert race_res["logToolbarHidden"] is False, race_res
+                assert race_res["btnTextAfter"] == "一键全面体检" and race_res["btnDisabledAfter"] is False, race_res
+
+                # Switching to logs hides health report; switching host clears & hides health report
+                cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                wait_until(cdp, "!document.getElementById('diag-health-check-btn').disabled && !document.getElementById('diag-health-report').hidden && document.getElementById('diag-log-toolbar').hidden", "health check re-shown")
+                cdp.eval("document.getElementById('check-tls').click();")
+                wait_until(cdp, "!busy && document.getElementById('diag-health-report').hidden && !document.getElementById('diag-output').hidden", "check-tls cancels/hides health report")
+                cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                wait_until(cdp, "!document.getElementById('diag-health-check-btn').disabled && !document.getElementById('diag-health-report').hidden", "health check re-shown before host switch")
+                cdp.eval("changeHost('site_b', false);")
+                wait_until(cdp, "!busy && selected === 'site_b' && document.getElementById('diag-health-report').hidden && document.getElementById('diag-health-report').children.length === 0", "host switch cleared health report")
+                cdp.eval("changeHost('site_a', false);")
+                wait_until(cdp, "!busy && selected === 'site_a'", "restored site_a after health check")
+                # Leave health report visible during 6-viewport x light/dark geometry audit below
+                cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                wait_until(cdp, "!document.getElementById('diag-health-check-btn').disabled && !document.getElementById('diag-health-report').hidden", "health report visible for geometry audit")
+                print("STAGE1_UX_PACK_UI_OK")
+
                 geom_viewports = ((1440, 900), (1280, 800), (1024, 768), (768, 1024), (390, 844), (320, 568))
                 for theme in ("light", "dark"):
                     cdp.eval(f"document.documentElement.dataset.theme = '{theme}';")
@@ -3831,6 +4158,215 @@ def run_multi_host_usage_math(cdp, downloads):
                 server.shutdown()
 
 
+def run_passkey_webauthn_e2e(cdp):
+    """End-to-end Passkey / WebAuthn verification using Chrome CDP CTAP2 Virtual Authenticator on localhost."""
+    import stat
+
+    with tempfile.TemporaryDirectory() as td:
+        data_dir = Path(td)
+        _, _, site_a_node, site_a_summary, site_b_node, site_b_summary = build_mock_hosts_and_nodes()
+        hosts = [
+            {"id": "site_a", "name": "美国西雅图 5000 Mbps", "host": "192.0.2.18", "port": 2222, "user": "root", "local": True},
+        ]
+
+        def fake_probe(node):
+            return {"exit_ip": "192.0.2.18", "elapsed_ms": 22}
+
+        def fake_ssh(host, req):
+            action = req.get("action")
+            hid = host.get("id")
+            if action in ("status", "status_readonly"):
+                node = copy.deepcopy(site_a_node if hid == "site_a" else site_b_node)
+                summary = copy.deepcopy(site_a_summary if hid == "site_a" else site_b_summary)
+                for u in node["users"]:
+                    u["has_subscription"] = bool(u.pop("subscription_token", None))
+                node.pop("private_key", None)
+                return {"installed": True, "active": True, "node": node, "usage": summary}
+            if action == "logs":
+                return {"logs": "ok", "total_lines": 1, "matched_lines": 1, "lines": 50, "level": "all", "keyword": ""}
+            return {}
+
+        class LocalhostPasskeyHandler(hosted.HostedHandler):
+            def trusted(self):
+                return self.client_address[0] in ("127.0.0.1", "::1")
+
+            def valid_origin(self, origin):
+                return origin is None or origin.startswith("http://localhost:")
+
+            def send(self, status, body, content_type="application/json", extra_headers=None):
+                if getattr(self, "set_cookie", None):
+                    self.set_cookie = self.set_cookie.replace("; Secure", "")
+                return super().send(status, body, content_type, extra_headers=extra_headers)
+
+        with patch.object(app, "DATA", data_dir), \
+                patch.object(hosted, "AUTH", data_dir / "admin.json"), \
+                patch.object(hosted, "SESSIONS", {}), \
+                patch.object(hosted, "ATTEMPTS", {}), \
+                patch.object(hosted, "TOTP_ATTEMPTS", {}), \
+                patch.object(hosted, "SENSITIVE_OP_ATTEMPTS", {}), \
+                patch.object(hosted, "PASSKEY_LOGIN_CHALLENGES", hosted.OrderedDict()), \
+                patch.object(hosted, "PASSKEY_REGISTER_CHALLENGES", hosted.OrderedDict()), \
+                patch.object(hosted, "PASSKEY_LOGIN_ATTEMPTS", {}), \
+                patch.object(hosted, "PASSKEY_OPTIONS_ATTEMPTS", {}), \
+                patch.object(hosted, "COOKIE", "vps_passkey_session"), \
+                patch.dict(os.environ, {"VPS_CONTROL_ORIGIN": "https://example.com"}), \
+                patch.object(app, "probe", side_effect=fake_probe), \
+                patch.object(app, "ssh_run", side_effect=fake_ssh):
+            hosted.reset_sessions_cache()
+            app.save_hosts({"hosts": hosts})
+            app.remote.atomic(data_dir / "admin.json", hosted.password_record("InitPass1234"))
+            server = app.ThreadingHTTPServer(("127.0.0.1", 0), LocalhostPasskeyHandler)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            authenticator_id = None
+            try:
+                base = f"http://localhost:{port}"
+                cdp.call("Network.enable")
+                cdp.call("Network.clearBrowserCookies")
+                cdp.call("WebAuthn.enable")
+                auth_res = cdp.call("WebAuthn.addVirtualAuthenticator", {
+                    "options": {
+                        "protocol": "ctap2",
+                        "transport": "internal",
+                        "hasResidentKey": True,
+                        "hasUserVerification": True,
+                        "isUserVerified": True,
+                        "automaticPresenceSimulation": True,
+                    }
+                })
+                authenticator_id = auth_res["authenticatorId"]
+
+                # 1) Visit login page: passkey button must stay hidden before any passkey is registered
+                cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+                cdp.call("Page.navigate", {"url": f"{base}/panel/login"})
+                wait_until(cdp, "Boolean(document.getElementById('login-form')?.onsubmit)", "passkey login page loaded")
+                time.sleep(0.25)
+                assert cdp.eval("document.getElementById('passkey-login-section').hidden") is True, "passkey button must be hidden when none registered"
+
+                # Login via admin password to reach settings
+                cdp.eval("""(() => {
+                    const f = document.getElementById('login-form');
+                    f.elements.username.value = 'admin';
+                    f.elements.password.value = 'InitPass1234';
+                    f.requestSubmit();
+                })()""")
+                wait_until(cdp, "location.pathname === '/panel/' && document.getElementById('passkeys-security-card')", "panel loaded for passkey")
+
+                # 2) Open Settings -> Billing & Security, register real CTAP2 passkey via navigator.credentials.create
+                cdp.eval("view('settings'); setSettingsTab('billing');")
+                wait_until(cdp, "document.getElementById('passkeys-count-pill')?.textContent === '未添加'", "passkeys card ready")
+                assert cdp.eval("document.getElementById('passkeys-env-hint').hidden") is True
+                cdp.eval("""(() => {
+                    const f = document.getElementById('passkey-add-form');
+                    f.elements.name.value = 'MacBook Touch ID';
+                    f.elements.current_password.value = 'InitPass1234';
+                    f.requestSubmit();
+                })()""")
+                wait_until(
+                    cdp,
+                    "document.getElementById('passkeys-count-pill')?.textContent === '已添加 1 个' && document.getElementById('passkeys-list').textContent.includes('MacBook Touch ID')",
+                    "CTAP2 passkey registered",
+                    timeout=12.0,
+                )
+                pk_file = data_dir / "passkeys.json"
+                assert pk_file.is_file() and stat.S_IMODE(pk_file.stat().st_mode) == 0o600, "passkeys.json must exist with 0600"
+                assert cdp.eval("document.getElementById('passkeys-list').textContent.includes('ES256') && document.getElementById('passkeys-list').textContent.includes('localhost')")
+
+                # Verify WCAG AA contrast & 6-viewport geometry on Passkey settings card (light + dark)
+                check_theme_contrast(cdp, [
+                    ["#passkeys-count-pill", 4.5],
+                    [".passkey-alg-pill", 4.5],
+                    ["#passkey-add-btn", 4.5],
+                ], "passkey-settings")
+                for theme in ("light", "dark"):
+                    cdp.eval(f"document.documentElement.dataset.theme = '{theme}';")
+                    for width, height in ((1440, 900), (1280, 800), (1024, 768), (768, 1024), (390, 844), (320, 568)):
+                        cdp.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 640})
+                        check_layout_geometry(cdp, f"passkey-settings-{theme}", page_kind="console", width=width)
+                cdp.eval("delete document.documentElement.dataset.theme;")
+
+                # 3) Logout, navigate to /panel/login -> passkey login button appears automatically
+                cdp.eval("document.getElementById('logout')?.click() || fetch('/panel/api/logout', {method:'POST', headers:{'X-CSRF-Token': token}})")
+                wait_until(cdp, "location.pathname === '/panel/login'", "redirected to login after logout")
+                wait_until(
+                    cdp,
+                    "document.getElementById('passkey-login-section') && !document.getElementById('passkey-login-section').hidden",
+                    "passkey login button visible",
+                )
+                assert "Touch ID / Face ID" in cdp.eval("document.getElementById('passkey-login-btn').textContent")
+
+                # Verify WCAG AA contrast & 6-viewport geometry on login page WITH Passkey button visible
+                check_theme_contrast(cdp, [
+                    ["#passkey-login-btn", 4.5],
+                    [".passkey-divider", 4.5],
+                ], "passkey-login")
+                for theme in ("light", "dark"):
+                    cdp.eval(f"document.documentElement.dataset.theme = '{theme}';")
+                    for width, height in ((1440, 900), (1280, 800), (1024, 768), (768, 1024), (390, 844), (320, 568)):
+                        cdp.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 640})
+                        check_layout_geometry(cdp, f"passkey-login-{theme}", page_kind="login", width=width)
+                cdp.eval("delete document.documentElement.dataset.theme;")
+                cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+
+                # 4) Check remember-me + click Passkey login button -> real CTAP2 navigator.credentials.get -> /panel/
+                cdp.eval("""(() => {
+                    document.getElementById('remember').checked = true;
+                    document.getElementById('passkey-login-btn').click();
+                })()""")
+                wait_until(cdp, "location.pathname === '/panel/' && document.getElementById('passkeys-security-card')", "CTAP2 passkey login succeeded", timeout=12.0)
+
+                # Remembered session persisted to sessions.json
+                sessions_file = data_dir / "sessions.json"
+                assert sessions_file.is_file(), "passkey login with remember=true must persist sessions.json"
+                sess_doc = json.loads(sessions_file.read_text(encoding="utf-8"))
+                assert len(sess_doc.get("sessions") or []) >= 1 and sess_doc["sessions"][0]["remembered"] is True
+
+                # 5) Inspect updated last_used_at & delete passkey using in-page password confirmation (no window.prompt)
+                cdp.eval("view('settings'); setSettingsTab('billing');")
+                wait_until(
+                    cdp,
+                    "document.getElementById('passkeys-list').textContent.includes('MacBook Touch ID') && !document.getElementById('passkeys-list').textContent.includes('尚未使用')",
+                    "passkey last_used_at updated",
+                )
+                cdp.eval("document.querySelector('[data-passkey-delete-trigger]').click()")
+                wait_until(cdp, "Boolean(document.querySelector('.passkey-delete-inline input[name=\"current_password\"]'))", "inline delete confirm opened")
+
+                # Wrong password shows inline error without deleting
+                cdp.eval("""(() => {
+                    const f = document.querySelector('.passkey-delete-inline');
+                    f.elements.current_password.value = 'WrongPass999';
+                    f.requestSubmit();
+                })()""")
+                wait_until(cdp, "document.querySelector('.passkey-inline-error') && !document.querySelector('.passkey-inline-error').hidden", "inline delete error shown")
+
+                # Correct password deletes passkey cleanly
+                cdp.eval("""(() => {
+                    const f = document.querySelector('.passkey-delete-inline');
+                    f.elements.current_password.value = 'InitPass1234';
+                    f.requestSubmit();
+                })()""")
+                wait_until(cdp, "document.getElementById('passkeys-count-pill')?.textContent === '未添加'", "passkey deleted via inline confirm")
+
+                # Verify audit events were recorded
+                ev_names = [e["event"] for e in app.audit_log.query_events(data_dir, limit=30, event_prefix="passkey")]
+                assert {"passkey_register", "passkey_login_success", "passkey_delete"}.issubset(set(ev_names)), ev_names
+                print("PASSKEY_WEBAUTHN_E2E_OK")
+            finally:
+                if authenticator_id:
+                    try:
+                        cdp.call("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": authenticator_id})
+                    except Exception:
+                        pass
+                try:
+                    cdp.call("WebAuthn.disable")
+                except Exception:
+                    pass
+                server.shutdown()
+                server.server_close()
+                t.join(timeout=5)
+
+
 def main():
     with tempfile.TemporaryDirectory() as profile:
         proc, cdp = start_chrome(profile)
@@ -3841,6 +4377,7 @@ def main():
             run_hosted_verification(cdp)
             run_multi_host_usage_math(cdp, downloads)
             run_local_verification(cdp)
+            run_passkey_webauthn_e2e(cdp)
             # No legacy plaintext JSON backup downloads should be produced.
             assert list(downloads.glob("*.json")) == [], "Unexpected legacy JSON download"
             assert not cdp.exceptions, f"JS runtime exceptions found: {cdp.exceptions}"

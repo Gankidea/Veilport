@@ -260,9 +260,16 @@ class DisasterArchivePathTests(unittest.TestCase):
             root = Path(tmp)
             for name in d.REQUIRED_BACKUP_MEMBERS:
                 path = root / name; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b"synthetic")
+            # Remembered-device sessions.json must NEVER be collected into full-site disaster backups
+            sessions_path = root / "var/lib/vps-web/sessions.json"
+            sessions_path.parent.mkdir(parents=True, exist_ok=True)
+            sessions_path.write_text('{"schema":1,"sessions":[]}', encoding="utf-8")
             fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 sources = d.collect_fixed_sources(fd)
+                self.assertNotIn("var/lib/vps-web/sessions.json", sources)
+                self.assertNotIn("/var/lib/vps-web/sessions.json", d.REMOTE_FILES)
+                self.assertNotIn("var/lib/vps-web/sessions.json", restore_service.OPTIONAL_WEB_DATA_FILES)
                 stream, size = sources["etc/vps-control/state.json"]()
                 with stream: self.assertEqual(stream.read(), b"synthetic")
                 self.assertEqual(size, 9)
@@ -2589,6 +2596,7 @@ print(json.dumps({'preview':preview,'rejected':rejected,'module':d.__file__}))""
             "var/lib/vps-web/home.custom.html",
             "var/lib/vps-web/alert-config.json",
             "var/lib/vps-web/totp.json",
+            "var/lib/vps-web/passkeys.json",
             "var/lib/vps-web/audit.log.jsonl",
             "var/lib/vps-web/measurements.json",
             "var/lib/vps-web/device-measurements.json",
@@ -2623,6 +2631,7 @@ print(json.dumps({'preview':preview,'rejected':rejected,'module':d.__file__}))""
             "var/lib/vps-web/home.custom.html": b"<!doctype html><html><head><title>Custom</title></head><body><h1>Custom</h1></body></html>",
             "var/lib/vps-web/alert-config.json": json.dumps({"schema": 1, "enabled": True, "server_url": "https://notify.example.com", "topic": "ops"}).encode("utf-8"),
             "var/lib/vps-web/totp.json": json.dumps({"schema": 1, "enabled": True, "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "recovery_codes": []}).encode("utf-8"),
+            "var/lib/vps-web/passkeys.json": json.dumps({"schema": 1, "credentials": []}).encode("utf-8"),
             "var/lib/vps-web/audit.log.jsonl": (json.dumps({"ts": 1700000000, "event": "login.ok", "actor": "admin", "ip": "198.51.100.1", "target": "admin", "ok": True, "detail": "ok"}) + "\n").encode("utf-8"),
         }
         self.assertIn("var/lib/vps-web/home.custom.html", restore_service.OPTIONAL_WEB_DATA_FILES)

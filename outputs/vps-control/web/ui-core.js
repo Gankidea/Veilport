@@ -16,6 +16,8 @@ let migrationPoll = null;
 let subscriptionSources = null;
 let pendingEnrollments = [];
 let usageRange = '24h', usageUserFilter = 'all', usageHostFilter = 'all';
+let userSearchQuery = '', userStatusFilter = 'all';
+let diagHealthEpoch = 0, diagHealthRunning = false;
 let panelPrefs = null;
 let homeUiConfig = null;
 let alertConfig = null;
@@ -509,6 +511,9 @@ function availability() {
   for (const id of ['measure-speed', 'check-tls', 'view-logs', 'restart-service']) {
     $(id).disabled = !installed;
   }
+  if ($('diag-health-check-btn')) {
+    $('diag-health-check-btn').disabled = !installed || diagHealthRunning;
+  }
   const migSource = migrationSourceHost();
   const targetId = $('migration-target').value;
   const targetHost = hosts.find(h => h.id === targetId);
@@ -612,6 +617,22 @@ function view(name) {
 }
 
 const TRAFFIC_UNIT_KEY = 'vps-traffic-unit';
+const SELECTED_HOST_KEY = 'veilport-selected-host';
+
+function loadSavedSelectedHost() {
+  try {
+    return localStorage.getItem(SELECTED_HOST_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveSelectedHost(id) {
+  try {
+    if (id) localStorage.setItem(SELECTED_HOST_KEY, String(id));
+    else localStorage.removeItem(SELECTED_HOST_KEY);
+  } catch {}
+}
 let trafficUnit = 'auto';
 try {
   const savedUnit = localStorage.getItem(TRAFFIC_UNIT_KEY);

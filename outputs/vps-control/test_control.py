@@ -4734,6 +4734,230 @@ class ZeroToHeroTests(unittest.TestCase):
         self.assertIn("def _resolve_conf(raw):", tnh.REMOTE_ROLLBACK_SCRIPT)
         self.assertIn("127.0.0.1:8080", tnh.REMOTE_ROLLBACK_SCRIPT)
 
+    def test_session_store_unit_bounds_symlinks_permissions_and_expiry(self):
+        import stat
+        import session_store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            now = 1_750_000_000.0
+            h1 = hashlib.sha256(b"tok-1").hexdigest()
+            h2 = hashlib.sha256(b"tok-2").hexdigest()
+            h_exp = hashlib.sha256(b"tok-exp").hexdigest()
+
+            # Saving only temporary (remembered=False) sessions does not create sessions.json
+            ok = session_store.save_remembered_sessions(
+                root,
+                {
+                    h1: {
+                        "id": "abcdef0123456789",
+                        "csrf": "c" * 32,
+                        "remembered": False,
+                        "created_at": int(now),
+                        "last_seen": int(now),
+                        "expires": now + 3600,
+                        "ip": "198.51.100.1",
+                        "ua_summary": "Chrome / macOS",
+                    }
+                },
+                now=now,
+            )
+            self.assertTrue(ok)
+            self.assertFalse((root / "sessions.json").exists())
+
+            # Saving remembered sessions persists only active remembered entries with 0600 mode
+            ok = session_store.save_remembered_sessions(
+                root,
+                {
+                    h1: {
+                        "id": "abcdef0123456789",
+                        "csrf": "c" * 32,
+                        "remembered": True,
+                        "created_at": int(now - 10),
+                        "last_seen": int(now - 5),
+                        "expires": now + 86400 * 30,
+                        "ip": "198.51.100.1",
+                        "ua_summary": "Chrome / macOS",
+                    },
+                    h2: {
+                        "id": "1234567890abcdef",
+                        "csrf": "d" * 32,
+                        "remembered": False,
+                        "created_at": int(now),
+                        "last_seen": int(now),
+                        "expires": now + 3600,
+                        "ip": "198.51.100.2",
+                        "ua_summary": "Safari / iOS",
+                    },
+                    h_exp: {
+                        "id": "fedcba9876543210",
+                        "csrf": "e" * 32,
+                        "remembered": True,
+                        "created_at": int(now - 100),
+                        "last_seen": int(now - 100),
+                        "expires": now - 1,
+                        "ip": "198.51.100.3",
+                        "ua_summary": "Firefox / Linux",
+                    },
+                },
+                now=now,
+            )
+            self.assertTrue(ok)
+            sf = root / "sessions.json"
+            self.assertTrue(sf.is_file())
+            self.assertEqual(stat.S_IMODE(sf.stat().st_mode), 0o600)
+            loaded = session_store.load_remembered_sessions(root, now=now)
+            self.assertEqual(set(loaded.keys()), {h1})
+            self.assertTrue(loaded[h1]["remembered"])
+            self.assertEqual(loaded[h1]["csrf"], "c" * 32)
+
+            # Symlink parent directory fails safe to empty dict and refuses save
+            sym_parent = root / "sym-parent"
+            sym_parent.symlink_to(root)
+            self.assertEqual(session_store.load_remembered_sessions(sym_parent, now=now), {})
+            self.assertFalse(session_store.save_remembered_sessions(sym_parent, loaded, now=now))
+
+            # Cap to MAX_SESSIONS (8) on load even if file manually contains 10 entries
+            ten_items = []
+            for idx in range(10):
+                ten_items.append({
+                    "token_hash": hashlib.sha256(f"raw-{idx}".encode()).hexdigest(),
+                    "id": f"{idx:016x}",
+                    "csrf": f"csrf-{idx:027d}",
+                    "remembered": True,
+                    "created_at": int(now + idx),
+                    "expires_at": int(now + 86400),
+                    "last_seen": int(now + idx),
+                    "ip": f"198.51.100.{idx + 1}",
+                    "ua_summary": "Chrome / macOS",
+                })
+            sf.write_text(json.dumps({"schema": 1, "sessions": ten_items}), encoding="utf-8")
+            capped = session_store.load_remembered_sessions(root, now=now)
+            self.assertEqual(len(capped), 8)
+            self.assertNotIn(hashlib.sha256(b"raw-0").hexdigest(), capped)
+            self.assertNotIn(hashlib.sha256(b"raw-1").hexdigest(), capped)
+            self.assertIn(hashlib.sha256(b"raw-9").hexdigest(), capped)
+
+    def test_session_store_ttl_clamp_nonfinite_and_oversized_guards(self):
+        import session_store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sf = root / "sessions.json"
+            now = 1_750_000_000.0
+            h1 = hashlib.sha256(b"ttl-tok-1").hexdigest()
+            h2 = hashlib.sha256(b"ttl-tok-2").hexdigest()
+
+            # 1) 100-year expires_at is strictly clamped to <= min(created_at + 30d, now + 30d)
+            sf.write_text(json.dumps({
+                "schema": 1,
+                "sessions": [
+                    {
+                        "token_hash": h1,
+                        "id": "abcdef0123456789",
+                        "csrf": "c" * 32,
+                        "remembered": True,
+                        "created_at": int(now - 3600),
+                        "expires_at": int(now + 86400 * 365 * 100),
+                        "last_seen": int(now),
+                        "ip": "198.51.100.1",
+                        "ua_summary": "Chrome / macOS",
+                    },
+                    {
+                        # Old session created 40 days ago with tampered future expires_at -> clamped <= now -> skipped
+                        "token_hash": h2,
+                        "id": "1234567890abcdef",
+                        "csrf": "d" * 32,
+                        "remembered": True,
+                        "created_at": int(now - 86400 * 40),
+                        "expires_at": int(now + 86400 * 365 * 10),
+                        "last_seen": int(now),
+                        "ip": "198.51.100.2",
+                        "ua_summary": "Safari / iOS",
+                    },
+                ],
+            }), encoding="utf-8")
+            loaded = session_store.load_remembered_sessions(root, now=now)
+            self.assertEqual(set(loaded.keys()), {h1})
+            self.assertEqual(loaded[h1]["expires"], (now - 3600) + session_store.REMEMBER_SESSION_SECONDS)
+            self.assertLessEqual(loaded[h1]["expires"], now + session_store.REMEMBER_SESSION_SECONDS)
+
+            # 2) Future created_at (> now + 300), future last_seen (> now + 300), or expires_at < created_at -> fail-safe {}
+            for bad_item in (
+                {"created_at": int(now + 600), "expires_at": int(now + 86400), "last_seen": int(now)},
+                {"created_at": int(now), "expires_at": int(now + 86400), "last_seen": int(now + 600)},
+                {"created_at": int(now), "expires_at": int(now - 10), "last_seen": int(now)},
+            ):
+                sf.write_text(json.dumps({
+                    "schema": 1,
+                    "sessions": [{
+                        "token_hash": h1,
+                        "id": "abcdef0123456789",
+                        "csrf": "c" * 32,
+                        "remembered": True,
+                        "ip": "198.51.100.1",
+                        "ua_summary": "Chrome / macOS",
+                        **bad_item,
+                    }],
+                }), encoding="utf-8")
+                self.assertEqual(session_store.load_remembered_sessions(root, now=now), {}, bad_item)
+
+            # 3) Non-finite JSON constants (Infinity / -Infinity / NaN) rejected strictly -> {}
+            for bad_const in ("Infinity", "-Infinity", "NaN"):
+                sf.write_text(
+                    f'{{"schema":1,"sessions":[{{"token_hash":"{h1}","id":"abcdef0123456789","csrf":"{"c"*32}",'
+                    f'"remembered":true,"created_at":{int(now)},"expires_at":{bad_const},"last_seen":{int(now)},'
+                    f'"ip":"198.51.100.1","ua_summary":"Chrome"}}]}}',
+                    encoding="utf-8",
+                )
+                self.assertEqual(session_store.load_remembered_sessions(root, now=now), {}, bad_const)
+
+            # 4) save_remembered_sessions never crashes on Infinity / -Infinity / NaN fields
+            self.assertTrue(session_store.save_remembered_sessions(
+                root,
+                {
+                    h1: {
+                        "id": "abcdef0123456789",
+                        "csrf": "c" * 32,
+                        "remembered": True,
+                        "created_at": float("nan"),
+                        "last_seen": float("inf"),
+                        "expires": float("inf"),
+                        "ip": "198.51.100.1",
+                        "ua_summary": "Chrome",
+                    },
+                    h2: {
+                        "id": "1234567890abcdef",
+                        "csrf": "d" * 32,
+                        "remembered": True,
+                        "created_at": int(now),
+                        "last_seen": float("-inf"),
+                        "expires": float("nan"),
+                        "ip": "198.51.100.2",
+                        "ua_summary": "Safari",
+                    },
+                },
+                now=now,
+            ))
+            self.assertEqual(json.loads(sf.read_text(encoding="utf-8"))["sessions"], [])
+
+            # 5) Oversized sessions.json (> 256 KiB) safely returns {}
+            sf.write_bytes(b" " * (session_store.MAX_SESSIONS_FILE_BYTES + 16))
+            self.assertEqual(session_store.load_remembered_sessions(root, now=now), {})
+
+            # 6) clear_remembered_sessions_file unlinks regular file, refuses symlink & directory
+            self.assertTrue(session_store.clear_remembered_sessions_file(root))
+            self.assertFalse(sf.exists())
+            outside = root / "outside-keep.json"
+            outside.write_text("keep", encoding="utf-8")
+            sf.symlink_to(outside)
+            self.assertFalse(session_store.clear_remembered_sessions_file(root))
+            self.assertTrue(outside.is_file())
+            sf.unlink()
+            sf.mkdir()
+            self.assertFalse(session_store.clear_remembered_sessions_file(root))
+            sf.rmdir()
+
 
 if __name__ == "__main__":
     unittest.main()

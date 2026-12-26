@@ -1,4 +1,5 @@
 """HTTPS reverse-proxy backend; bind to loopback, never expose this HTTP port."""
+from collections import OrderedDict
 import base64
 import gzip
 import hashlib
@@ -18,7 +19,9 @@ import audit_log
 import disaster_archive
 import restore_transaction
 import runtime_env
+import session_store
 import totp_auth
+import webauthn_auth
 
 from pathlib import Path
 
@@ -77,11 +80,19 @@ def render_home_html() -> tuple[bytes, dict]:
 AUTH = app.DATA / "admin.json"
 COOKIE = "__Host-vps_session"
 SESSIONS = {}
+_HYDRATED_DATA_DIR = None
 ATTEMPTS = {}
 TOTP_ATTEMPTS = {}
 TOTP_PROMPT_ATTEMPTS = {}
 TOTP_PROMPT_AUDIT_LAST = {}
 SENSITIVE_OP_ATTEMPTS = {}
+PASSKEY_LOGIN_CHALLENGES = OrderedDict()
+PASSKEY_REGISTER_CHALLENGES = OrderedDict()
+PASSKEY_LOGIN_ATTEMPTS = {}
+PASSKEY_OPTIONS_ATTEMPTS = {}
+PASSKEY_CHALLENGE_TTL_SEC = 120
+PASSKEY_LOGIN_CHALLENGE_MAX = 64
+PASSKEY_REGISTER_CHALLENGE_MAX = 16
 AUTH_LOCK = threading.Lock()
 ALERT_ASYNC_DISPATCH = True
 _ALERT_THREADS = []
@@ -97,7 +108,8 @@ DISASTER_ATTEMPT_WINDOW_SEC = 900
 DISASTER_ATTEMPT_SESSION_MAX = 5
 DISASTER_ATTEMPT_IP_MAX = 10
 DISASTER_ATTEMPT_KEY_CAP = 512
-SESSION_SECONDS = 12 * 3600
+SESSION_SECONDS = session_store.DEFAULT_SESSION_SECONDS
+REMEMBER_SESSION_SECONDS = session_store.REMEMBER_SESSION_SECONDS
 STATIC_CACHE_CONTROL = "public, max-age=0, must-revalidate"
 PRIVATE_STATIC_CACHE_CONTROL = "private, no-cache, must-revalidate"
 STATIC_GZIP_MIN_BYTES = 512
@@ -263,9 +275,124 @@ def _append_rate_bucket_locked(bucket: dict, key: str, now: float, *, cap: int =
     return len(bucket[key])
 
 
-def _evict_sessions_if_needed_locked(now: float, *, max_sessions: int = 8) -> None:
+def _passkey_challenge_store(purpose: str) -> tuple[OrderedDict, int]:
+    if purpose == "register":
+        return PASSKEY_REGISTER_CHALLENGES, PASSKEY_REGISTER_CHALLENGE_MAX
+    return PASSKEY_LOGIN_CHALLENGES, PASSKEY_LOGIN_CHALLENGE_MAX
+
+
+def _prune_passkey_challenges_locked(now: float) -> None:
+    for store in (PASSKEY_LOGIN_CHALLENGES, PASSKEY_REGISTER_CHALLENGES):
+        for cid in list(store):
+            if store[cid]["expires_at"] <= now:
+                del store[cid]
+
+
+def _issue_passkey_challenge_locked(
+    *,
+    purpose: str,
+    rp_id: str,
+    origin: str,
+    now: float,
+    session_id: str | None = None,
+    name: str | None = None,
+) -> tuple[str, str]:
+    _prune_passkey_challenges_locked(now)
+    store, cap = _passkey_challenge_store(purpose)
+    while len(store) >= cap:
+        store.popitem(last=False)
+    challenge_id = secrets.token_urlsafe(24)
+    challenge = webauthn_auth.b64url_encode(secrets.token_bytes(32))
+    store[challenge_id] = {
+        "challenge": challenge,
+        "purpose": purpose,
+        "rp_id": rp_id,
+        "origin": origin,
+        "session_id": session_id,
+        "name": name,
+        "created_at": now,
+        "expires_at": now + PASSKEY_CHALLENGE_TTL_SEC,
+    }
+    return challenge_id, challenge
+
+
+def _consume_passkey_challenge_locked(
+    challenge_id: object,
+    *,
+    purpose: str,
+    rp_id: str,
+    origin: str,
+    now: float,
+    session_id: str | None = None,
+) -> dict | None:
+    """Strictly single-use challenge consumption across isolated login/register queues."""
+    _prune_passkey_challenges_locked(now)
+    if not isinstance(challenge_id, str) or not challenge_id:
+        return None
+    primary, _ = _passkey_challenge_store(purpose)
+    secondary = PASSKEY_LOGIN_CHALLENGES if purpose == "register" else PASSKEY_REGISTER_CHALLENGES
+    entry = primary.pop(challenge_id, None)
+    if entry is None:
+        # Also destroy if a cross-purpose challenge ID was submitted to the wrong endpoint.
+        secondary.pop(challenge_id, None)
+        return None
+    if entry["expires_at"] <= now:
+        return None
+    if entry["purpose"] != purpose or entry["rp_id"] != rp_id or entry["origin"] != origin:
+        return None
+    if purpose == "register":
+        expected_sid = entry.get("session_id")
+        if not session_id or not isinstance(expected_sid, str) or not hmac.compare_digest(expected_sid, session_id):
+            return None
+    return entry
+
+
+def _purge_session_passkey_challenges_locked(session_id: str | None = None) -> None:
+    for cid in list(PASSKEY_REGISTER_CHALLENGES):
+        entry = PASSKEY_REGISTER_CHALLENGES[cid]
+        if session_id is None or entry.get("session_id") == session_id:
+            del PASSKEY_REGISTER_CHALLENGES[cid]
+
+
+def reset_sessions_cache() -> None:
+    """Clear in-memory sessions and hydration marker (simulates process restart in tests)."""
+    global _HYDRATED_DATA_DIR
+    with AUTH_LOCK:
+        SESSIONS.clear()
+        _HYDRATED_DATA_DIR = None
+
+
+def _hydrate_sessions_locked(now: float) -> None:
+    global _HYDRATED_DATA_DIR
+    current_dir = str(app.DATA)
+    if _HYDRATED_DATA_DIR == current_dir:
+        return
+    _HYDRATED_DATA_DIR = current_dir
+    loaded = session_store.load_remembered_sessions(app.DATA, now=now)
+    if loaded:
+        for token_hash, sess in loaded.items():
+            SESSIONS.setdefault(token_hash, sess)
+
+
+def _persist_sessions_locked(now: float) -> bool:
+    return bool(session_store.save_remembered_sessions(app.DATA, SESSIONS, now=now))
+
+
+def _sync_revocation_to_disk_locked(now: float) -> tuple[bool, bool]:
+    """Persist sessions after revocation; fall back to safe unlink of regular sessions.json."""
+    if _persist_sessions_locked(now):
+        return True, False
+    if session_store.clear_remembered_sessions_file(app.DATA):
+        return True, True
+    return False, False
+
+
+def _evict_sessions_if_needed_locked(now: float, *, max_sessions: int = session_store.MAX_SESSIONS) -> bool:
+    removed_remembered = False
     for key in list(SESSIONS):
         if SESSIONS[key]["expires"] <= now:
+            if SESSIONS[key].get("remembered"):
+                removed_remembered = True
             DISASTER_RESTORE_TICKETS.pop(SESSIONS[key].get("csrf"), None)
             del SESSIONS[key]
     while len(SESSIONS) >= max_sessions:
@@ -273,19 +400,31 @@ def _evict_sessions_if_needed_locked(now: float, *, max_sessions: int = 8) -> No
             SESSIONS,
             key=lambda k: (SESSIONS[k].get("last_seen", 0), SESSIONS[k].get("created_at", 0)),
         )
+        if SESSIONS[victim_key].get("remembered"):
+            removed_remembered = True
         DISASTER_RESTORE_TICKETS.pop(SESSIONS[victim_key].get("csrf"), None)
         del SESSIONS[victim_key]
+    return removed_remembered
 
 
-def _revoke_other_sessions_locked(current_session: dict) -> int:
+def _revoke_other_sessions_with_sync_locked(current_session: dict, *, now: float | None = None) -> tuple[int, bool, bool]:
     if not any(v is current_session for v in SESSIONS.values()):
-        return 0
+        return 0, True, False
     revoked = 0
     for key in list(SESSIONS):
         if SESSIONS[key] is not current_session:
             DISASTER_RESTORE_TICKETS.pop(SESSIONS[key].get("csrf"), None)
+            _purge_session_passkey_challenges_locked(SESSIONS[key].get("id"))
             del SESSIONS[key]
             revoked += 1
+    if revoked > 0:
+        ok, unlinked = _sync_revocation_to_disk_locked(time.time() if now is None else now)
+        return revoked, ok, unlinked
+    return 0, True, False
+
+
+def _revoke_other_sessions_locked(current_session: dict, *, now: float | None = None) -> int:
+    revoked, _, _ = _revoke_other_sessions_with_sync_locked(current_session, now=now)
     return revoked
 
 
@@ -456,27 +595,55 @@ class HostedHandler(app.Handler):
     def valid_origin(self, origin):
         return origin == ORIGIN
 
-    def session(self):
+    def _extract_cookie_token(self) -> str:
         try:
             cookies = SimpleCookie(self.headers.get("Cookie", ""))
-            value = cookies[COOKIE].value if COOKIE in cookies else ""
+            return cookies[COOKIE].value if COOKIE in cookies else ""
         except CookieError:
+            return ""
+
+    def _lookup_session_locked(self, value: str, now: float):
+        if not value:
             return None
-        key = hashlib.sha256(value.encode()).hexdigest()
+        _hydrate_sessions_locked(now)
+        key = hashlib.sha256(value.encode("utf-8")).hexdigest()
+        sess = SESSIONS.get(key)
+        if sess and sess["expires"] > now:
+            now_int = int(now)
+            sess["last_seen"] = now_int
+            if sess.get("remembered"):
+                last_flushed = int(sess.get("last_persisted_seen") or 0)
+                if now_int - last_flushed >= session_store.LAST_SEEN_FLUSH_INTERVAL:
+                    if _persist_sessions_locked(now):
+                        sess["last_persisted_seen"] = now_int
+            return sess
+        if sess is not None:
+            was_remembered = bool(sess.get("remembered"))
+            DISASTER_RESTORE_TICKETS.pop(sess.get("csrf"), None)
+            SESSIONS.pop(key, None)
+            if was_remembered:
+                _sync_revocation_to_disk_locked(now)
+        return None
+
+    def session(self):
+        value = self._extract_cookie_token()
+        if not value:
+            return None
         now = time.time()
         with AUTH_LOCK:
-            session = SESSIONS.get(key)
-            if session and session["expires"] > now:
-                session["last_seen"] = int(now)
-                return session
-            SESSIONS.pop(key, None)
-        return None
+            return self._lookup_session_locked(value, now)
 
     def _public_sessions_locked(self, current_session: dict) -> list[dict]:
         now = time.time()
+        removed_remembered = False
         for key in list(SESSIONS):
             if SESSIONS[key]["expires"] <= now:
+                if SESSIONS[key].get("remembered"):
+                    removed_remembered = True
+                DISASTER_RESTORE_TICKETS.pop(SESSIONS[key].get("csrf"), None)
                 del SESSIONS[key]
+        if removed_remembered:
+            _sync_revocation_to_disk_locked(now)
         rows = []
         for sess in SESSIONS.values():
             rows.append({
@@ -484,6 +651,7 @@ class HostedHandler(app.Handler):
                 "created_at": int(sess.get("created_at") or 0),
                 "last_seen": int(sess.get("last_seen") or sess.get("created_at") or 0),
                 "expires_at": int(sess.get("expires") or 0),
+                "remembered": bool(sess.get("remembered")),
                 "ip": sess.get("ip") or "unknown",
                 "ua_summary": sess.get("ua_summary") or "未知设备",
                 "current": sess is current_session,
@@ -492,9 +660,15 @@ class HostedHandler(app.Handler):
         return rows
 
     def authorized(self):
-        session = self.session()
-        if session and hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), session["csrf"]):
-            return session
+        value = self._extract_cookie_token()
+        if not value:
+            return None
+        csrf_header = self.headers.get("X-CSRF-Token", "")
+        now = time.time()
+        with AUTH_LOCK:
+            sess = self._lookup_session_locked(value, now)
+            if sess and hmac.compare_digest(csrf_header, sess["csrf"]):
+                return sess
         return None
 
     def end_headers(self):
@@ -573,6 +747,24 @@ class HostedHandler(app.Handler):
             except totp_auth.TotpConfigError as err:
                 return self.send(503, {"ok": False, "error": str(err)})
             return self.send(200, {"ok": True, "data": data})
+        if path == "/panel/api/passkeys/available":
+            try:
+                rp_id, _ = self._passkey_rp_origin()
+            except ValueError:
+                return self.send(200, {"ok": True, "available": False})
+            try:
+                available = webauthn_auth.has_passkeys_for_rp(app.DATA, rp_id)
+            except webauthn_auth.PasskeyConfigError as err:
+                return self.send(503, {"ok": False, "error": str(err)})
+            return self.send(200, {"ok": True, "available": bool(available)})
+        if path == "/panel/api/passkeys":
+            if not self.session():
+                return self.send(401, {"error": "请先登录"})
+            try:
+                rows = webauthn_auth.list_passkeys(app.DATA)
+            except webauthn_auth.PasskeyConfigError as err:
+                return self.send(503, {"ok": False, "error": str(err)})
+            return self.send(200, {"ok": True, "data": {"passkeys": rows, "max_passkeys": webauthn_auth.MAX_PASSKEYS}})
         if path == "/panel/api/sessions":
             session = self.session()
             if not session:
@@ -737,8 +929,368 @@ class HostedHandler(app.Handler):
             raise ValueError("请求格式错误")
         return body
 
+    def _passkey_rp_origin(self) -> tuple[str, str]:
+        return webauthn_auth.derive_rp_and_origin(
+            self.headers.get("Host", ""),
+            self.headers.get("X-Forwarded-Proto", ""),
+        )
+
+    def _issue_session_and_cookie(self, *, remember: bool, ip: str, ua_summary: str, now: float) -> dict:
+        ttl = REMEMBER_SESSION_SECONDS if remember else SESSION_SECONDS
+        value = secrets.token_urlsafe(32)
+        now_int = int(now)
+        session = {
+            "id": secrets.token_hex(8),
+            "csrf": secrets.token_urlsafe(32),
+            "remembered": remember,
+            "created_at": now_int,
+            "last_seen": now_int,
+            "last_persisted_seen": now_int if remember else 0,
+            "expires": now + ttl,
+            "ip": ip,
+            "ua_summary": ua_summary,
+        }
+        with AUTH_LOCK:
+            ATTEMPTS.pop(ip, None)
+            TOTP_ATTEMPTS.pop(ip, None)
+            TOTP_PROMPT_ATTEMPTS.pop(ip, None)
+            PASSKEY_LOGIN_ATTEMPTS.pop(ip, None)
+            _hydrate_sessions_locked(now)
+            evicted_remembered = _evict_sessions_if_needed_locked(now)
+            SESSIONS[hashlib.sha256(value.encode("utf-8")).hexdigest()] = session
+            if remember or evicted_remembered:
+                _persist_sessions_locked(now)
+        self.set_cookie = COOKIE + "=" + value + "; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=" + str(ttl)
+        return session
+
+    def passkey_login_options(self):
+        ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
+        now = time.time()
+        try:
+            content_len = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            return self.send(400, {"ok": False, "error": "通行密钥请求格式错误"})
+        if content_len > 0:
+            try:
+                self.read_body()
+            except (ValueError, OSError):
+                return self.send(400, {"ok": False, "error": "通行密钥请求格式错误"})
+        with AUTH_LOCK:
+            _prune_rate_bucket_locked(PASSKEY_OPTIONS_ATTEMPTS, now)
+            recent = sum(stamp > now - 60 for stamps in PASSKEY_OPTIONS_ATTEMPTS.values() for stamp in stamps)
+            if len(PASSKEY_OPTIONS_ATTEMPTS.get(ip, [])) >= 20 or recent >= 60:
+                rate_limited = True
+            else:
+                _append_rate_bucket_locked(PASSKEY_OPTIONS_ATTEMPTS, ip, now)
+                rate_limited = False
+        if rate_limited:
+            audit_log.record_event(app.DATA, "passkey_login_failed", actor="admin", ip=ip, target="passkey", ok=False, detail="通行密钥挑战获取频率超限")
+            return self.send(429, {"ok": False, "error": "通行密钥请求过于频繁，请 15 分钟后重试"})
+        try:
+            rp_id, origin = self._passkey_rp_origin()
+        except ValueError as err:
+            return self.send(400, {"ok": False, "error": str(err)})
+        try:
+            if not webauthn_auth.has_passkeys_for_rp(app.DATA, rp_id):
+                return self.send(400, {"ok": False, "error": "当前域名尚未注册通行密钥，请使用管理员密码登录"})
+        except webauthn_auth.PasskeyConfigError as err:
+            return self.send(503, {"ok": False, "error": str(err)})
+        with AUTH_LOCK:
+            challenge_id, challenge = _issue_passkey_challenge_locked(
+                purpose="login",
+                rp_id=rp_id,
+                origin=origin,
+                now=now,
+            )
+        return self.send(200, {
+            "ok": True,
+            "data": {
+                "challenge_id": challenge_id,
+                "publicKey": {
+                    "challenge": challenge,
+                    "rpId": rp_id,
+                    "timeout": 60000,
+                    "userVerification": "required",
+                    "allowCredentials": [],
+                },
+            },
+        })
+
+    def passkey_login_verify(self):
+        ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
+        ua_summary = summarize_user_agent(self.headers.get("User-Agent", ""))
+        now = time.time()
+        with AUTH_LOCK:
+            _prune_rate_bucket_locked(PASSKEY_LOGIN_ATTEMPTS, now)
+            recent = sum(stamp > now - 60 for stamps in PASSKEY_LOGIN_ATTEMPTS.values() for stamp in stamps)
+            rate_limited = len(PASSKEY_LOGIN_ATTEMPTS.get(ip, [])) >= 5 or recent >= 30
+        if rate_limited:
+            audit_log.record_event(app.DATA, "passkey_login_failed", actor="admin", ip=ip, target="passkey", ok=False, detail="通行密钥登录尝试次数超限")
+            return self.send(429, {"ok": False, "error": "通行密钥验证尝试过多，请 15 分钟后重试"})
+        try:
+            body = self.read_body()
+        except (ValueError, OSError):
+            return self.send(400, {"ok": False, "error": "通行密钥登录请求格式错误"})
+        raw_remember = body.get("remember", False)
+        if raw_remember is None:
+            remember = False
+        elif isinstance(raw_remember, bool):
+            remember = raw_remember
+        else:
+            return self.send(400, {"ok": False, "error": "记住本机参数必须为布尔值"})
+        try:
+            rp_id, origin = self._passkey_rp_origin()
+        except ValueError as err:
+            return self.send(400, {"ok": False, "error": str(err)})
+        challenge_id = body.get("challenge_id")
+        credential = body.get("credential")
+        with AUTH_LOCK:
+            entry = _consume_passkey_challenge_locked(
+                challenge_id,
+                purpose="login",
+                rp_id=rp_id,
+                origin=origin,
+                now=now,
+            )
+        if entry is None:
+            with AUTH_LOCK:
+                _prune_rate_bucket_locked(PASSKEY_LOGIN_ATTEMPTS, now)
+                _append_rate_bucket_locked(PASSKEY_LOGIN_ATTEMPTS, ip, now)
+            audit_log.record_event(app.DATA, "passkey_login_failed", actor="admin", ip=ip, target="passkey", ok=False, detail="通行密钥登录挑战无效或已过期")
+            return self.send(401, {"ok": False, "error": "通行密钥验证挑战已失效，请重新发起登录"})
+        try:
+            used_cred = webauthn_auth.authenticate_passkey(
+                app.DATA,
+                credential=credential,
+                expected_challenge=entry["challenge"],
+                expected_rp_id=rp_id,
+                expected_origin=origin,
+                now=int(now),
+            )
+        except webauthn_auth.PasskeyConfigError as err:
+            audit_log.record_event(app.DATA, "passkey_login_failed", actor="admin", ip=ip, target="passkey", ok=False, detail=str(err))
+            return self.send(503, {"ok": False, "error": str(err)})
+        except webauthn_auth.PasskeyVerificationError as err:
+            with AUTH_LOCK:
+                _prune_rate_bucket_locked(PASSKEY_LOGIN_ATTEMPTS, now)
+                fail_count = _append_rate_bucket_locked(PASSKEY_LOGIN_ATTEMPTS, ip, now)
+            audit_log.record_event(app.DATA, "passkey_login_failed", actor="admin", ip=ip, target="passkey", ok=False, detail=str(err))
+            if err.sign_count_anomaly:
+                _dispatch_security_alert(
+                    "login_fail",
+                    "通行密钥签名计数器异常告警",
+                    f"来源 IP {ip} 使用通行密钥登录时触发签名计数器回退/异常检测，已拦截登录，请立即核查设备安全。",
+                    severity="critical",
+                    ip=ip,
+                )
+            elif fail_count >= 3:
+                _dispatch_security_alert(
+                    "login_fail",
+                    "通行密钥连续登录失败告警",
+                    f"来源 IP {ip} 连续通行密钥验证失败（15 分钟内已达 {fail_count} 次），请核查后台安全。",
+                    severity="warning",
+                    ip=ip,
+                )
+            return self.send(401, {"ok": False, "error": str(err)})
+        session = self._issue_session_and_cookie(remember=remember, ip=ip, ua_summary=ua_summary, now=now)
+        mode_label = "记住本机 30 天" if remember else "临时会话 12 小时"
+        audit_log.record_event(
+            app.DATA,
+            "passkey_login_success",
+            actor="admin",
+            ip=ip,
+            target=used_cred["name"],
+            ok=True,
+            detail=f"通行密钥登录成功（{used_cred['name']} / {used_cred['alg']}，{mode_label}，{ua_summary}）",
+        )
+        return self.send(200, {"ok": True, "data": {"csrf": session["csrf"], "remembered": remember}})
+
+    def passkey_register_options(self, session):
+        ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
+        now = time.time()
+        if self._sensitive_rate_limited(ip, now):
+            audit_log.record_event(app.DATA, "passkey_register", actor="admin", ip=ip, target="passkey", ok=False, detail="敏感操作校验尝试过多")
+            return self.send(429, {"ok": False, "error": "安全验证尝试过多，请 15 分钟后重试"})
+        try:
+            body = self.read_body()
+        except (ValueError, OSError):
+            return self.send(400, {"ok": False, "error": "通行密钥注册请求格式不正确"})
+        try:
+            with AUTH_LOCK:
+                auth_record = json.loads(AUTH.read_text())
+        except (ValueError, OSError):
+            return self.send(500, {"ok": False, "error": "暂时无法读取管理员凭据，请稍后重试"})
+        if not verify_password(body.get("current_password"), auth_record):
+            self._record_sensitive_failure(ip, now, label="添加通行密钥")
+            audit_log.record_event(app.DATA, "passkey_register", actor="admin", ip=ip, target="passkey", ok=False, detail="当前密码校验失败")
+            return self.send(400, {"ok": False, "error": "当前密码不正确"})
+        try:
+            clean_name = webauthn_auth.sanitize_passkey_name(body.get("name"), default="通行密钥")
+            rp_id, origin = self._passkey_rp_origin()
+        except ValueError as err:
+            return self.send(400, {"ok": False, "error": str(err)})
+        try:
+            existing_all = webauthn_auth.list_passkeys(app.DATA)
+            if len(existing_all) >= webauthn_auth.MAX_PASSKEYS:
+                return self.send(400, {"ok": False, "error": f"最多仅可注册 {webauthn_auth.MAX_PASSKEYS} 个通行密钥，请先删除旧凭据"})
+            exclude_ids = webauthn_auth.list_credential_ids_for_rp(app.DATA, rp_id)
+        except webauthn_auth.PasskeyConfigError as err:
+            return self.send(503, {"ok": False, "error": str(err)})
+        with AUTH_LOCK:
+            now_post = time.time()
+            still_alive = any(v is session and v["expires"] > now_post for v in SESSIONS.values())
+            if not still_alive:
+                return self.send(401, {"ok": False, "error": "登录已过期，请重新登录"})
+            challenge_id, challenge = _issue_passkey_challenge_locked(
+                purpose="register",
+                rp_id=rp_id,
+                origin=origin,
+                now=now_post,
+                session_id=session.get("id"),
+                name=clean_name,
+            )
+        user_id = webauthn_auth.b64url_encode(hashlib.sha256(f"veilport-admin:{rp_id}".encode("utf-8")).digest()[:16])
+        self._clear_sensitive_failures(ip)
+        return self.send(200, {
+            "ok": True,
+            "data": {
+                "challenge_id": challenge_id,
+                "publicKey": {
+                    "challenge": challenge,
+                    "rp": {"name": "Veilport", "id": rp_id},
+                    "user": {"id": user_id, "name": "admin", "displayName": "管理员"},
+                    "pubKeyCredParams": [
+                        {"type": "public-key", "alg": webauthn_auth.COSE_ALG_ES256},
+                        {"type": "public-key", "alg": webauthn_auth.COSE_ALG_RS256},
+                    ],
+                    "timeout": 60000,
+                    "attestation": "none",
+                    "authenticatorSelection": {
+                        "residentKey": "required",
+                        "requireResidentKey": True,
+                        "userVerification": "required",
+                    },
+                    "excludeCredentials": [{"type": "public-key", "id": cid} for cid in exclude_ids],
+                },
+            },
+        })
+
+    def passkey_register_verify(self, session):
+        ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
+        now = time.time()
+        if self._sensitive_rate_limited(ip, now):
+            audit_log.record_event(app.DATA, "passkey_register", actor="admin", ip=ip, target="passkey", ok=False, detail="敏感操作校验尝试过多")
+            return self.send(429, {"ok": False, "error": "安全验证尝试过多，请 15 分钟后重试"})
+        try:
+            body = self.read_body()
+        except (ValueError, OSError):
+            return self.send(400, {"ok": False, "error": "通行密钥注册确认请求格式不正确"})
+        try:
+            rp_id, origin = self._passkey_rp_origin()
+        except ValueError as err:
+            return self.send(400, {"ok": False, "error": str(err)})
+        challenge_id = body.get("challenge_id")
+        credential = body.get("credential")
+        with AUTH_LOCK:
+            entry = _consume_passkey_challenge_locked(
+                challenge_id,
+                purpose="register",
+                rp_id=rp_id,
+                origin=origin,
+                now=now,
+                session_id=session.get("id"),
+            )
+        if entry is None:
+            self._record_sensitive_failure(ip, now, label="注册通行密钥")
+            audit_log.record_event(app.DATA, "passkey_register", actor="admin", ip=ip, target="passkey", ok=False, detail="注册挑战无效、已过期或与当前会话不匹配")
+            return self.send(400, {"ok": False, "error": "通行密钥注册挑战已失效或与当前会话不匹配，请重新添加"})
+        name_val = entry.get("name") or body.get("name")
+        try:
+            created = webauthn_auth.add_passkey(
+                app.DATA,
+                credential=credential,
+                expected_challenge=entry["challenge"],
+                expected_rp_id=rp_id,
+                expected_origin=origin,
+                name=name_val,
+                now=int(now),
+            )
+            all_rows = webauthn_auth.list_passkeys(app.DATA)
+        except webauthn_auth.PasskeyConfigError as err:
+            audit_log.record_event(app.DATA, "passkey_register", actor="admin", ip=ip, target="passkey", ok=False, detail=str(err))
+            return self.send(503, {"ok": False, "error": str(err)})
+        except (webauthn_auth.PasskeyVerificationError, ValueError) as err:
+            self._record_sensitive_failure(ip, now, label="注册通行密钥")
+            audit_log.record_event(app.DATA, "passkey_register", actor="admin", ip=ip, target="passkey", ok=False, detail=str(err))
+            return self.send(400, {"ok": False, "error": str(err)})
+        self._clear_sensitive_failures(ip)
+        audit_log.record_event(
+            app.DATA,
+            "passkey_register",
+            actor="admin",
+            ip=ip,
+            target=created["name"],
+            ok=True,
+            detail=f"已注册通行密钥（{created['name']} / {created['alg']} / {created['rp_id']}）",
+        )
+        return self.send(200, {"ok": True, "data": {"passkey": created, "passkeys": all_rows}})
+
+    def passkey_delete(self, session):
+        ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
+        now = time.time()
+        if self._sensitive_rate_limited(ip, now):
+            audit_log.record_event(app.DATA, "passkey_delete", actor="admin", ip=ip, target="passkey", ok=False, detail="敏感操作校验尝试过多")
+            return self.send(429, {"ok": False, "error": "安全验证尝试过多，请 15 分钟后重试"})
+        try:
+            body = self.read_body()
+        except (ValueError, OSError):
+            return self.send(400, {"ok": False, "error": "删除通行密钥请求格式不正确"})
+        try:
+            with AUTH_LOCK:
+                auth_record = json.loads(AUTH.read_text())
+        except (ValueError, OSError):
+            return self.send(500, {"ok": False, "error": "暂时无法读取管理员凭据，请稍后重试"})
+        if not verify_password(body.get("current_password"), auth_record):
+            self._record_sensitive_failure(ip, now, label="删除通行密钥")
+            audit_log.record_event(app.DATA, "passkey_delete", actor="admin", ip=ip, target="passkey", ok=False, detail="当前密码校验失败")
+            return self.send(400, {"ok": False, "error": "当前密码不正确"})
+        cred_id = body.get("id")
+        if not isinstance(cred_id, str) or not cred_id.strip():
+            return self.send(400, {"ok": False, "error": "请指定要删除的通行密钥"})
+        with AUTH_LOCK:
+            now_post = time.time()
+            still_alive = any(v is session and v["expires"] > now_post for v in SESSIONS.values())
+        if not still_alive:
+            return self.send(401, {"ok": False, "error": "登录已过期，请重新登录"})
+        try:
+            removed = webauthn_auth.delete_passkey(app.DATA, cred_id)
+            all_rows = webauthn_auth.list_passkeys(app.DATA)
+        except webauthn_auth.PasskeyConfigError as err:
+            audit_log.record_event(app.DATA, "passkey_delete", actor="admin", ip=ip, target="passkey", ok=False, detail=str(err))
+            return self.send(503, {"ok": False, "error": str(err)})
+        except KeyError:
+            return self.send(404, {"ok": False, "error": "指定的通行密钥不存在或已被删除"})
+        self._clear_sensitive_failures(ip)
+        audit_log.record_event(
+            app.DATA,
+            "passkey_delete",
+            actor="admin",
+            ip=ip,
+            target=removed["name"],
+            ok=True,
+            detail=f"已删除通行密钥（{removed['name']} / {removed['alg']} / {removed['rp_id']}）",
+        )
+        return self.send(200, {"ok": True, "data": {"deleted_id": removed["id"], "passkeys": all_rows}})
+
     def login(self):
         body = self.read_body()
+        raw_remember = body.get("remember", False)
+        if raw_remember is None:
+            remember = False
+        elif isinstance(raw_remember, bool):
+            remember = raw_remember
+        else:
+            return self.send(400, {"ok": False, "error": "记住本机参数必须为布尔值"})
         ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
         ua_summary = summarize_user_agent(self.headers.get("User-Agent", ""))
         now = time.time()
@@ -840,30 +1392,15 @@ class HostedHandler(app.Handler):
                 return self.send(401, {"ok": False, "totp_required": True, "error": "双重验证码或一次性恢复码不正确"})
 
         # Step 4: issue session under short AUTH_LOCK, evicting LRU by last_seen if at cap.
-        value = secrets.token_urlsafe(32)
-        session = {
-            "id": secrets.token_hex(8),
-            "csrf": secrets.token_urlsafe(32),
-            "created_at": int(now),
-            "last_seen": int(now),
-            "expires": now + SESSION_SECONDS,
-            "ip": ip,
-            "ua_summary": ua_summary,
-        }
-        with AUTH_LOCK:
-            ATTEMPTS.pop(ip, None)
-            TOTP_ATTEMPTS.pop(ip, None)
-            TOTP_PROMPT_ATTEMPTS.pop(ip, None)
-            _evict_sessions_if_needed_locked(now)
-            SESSIONS[hashlib.sha256(value.encode()).hexdigest()] = session
+        session = self._issue_session_and_cookie(remember=remember, ip=ip, ua_summary=ua_summary, now=now)
+        mode_label = "记住本机 30 天" if remember else "临时会话 12 小时"
         if totp_enabled:
             label = "一次性恢复码" if method == "recovery" else "TOTP 动态码"
-            detail = f"管理员登录成功（双重验证：{label}，{ua_summary}）"
+            detail = f"管理员登录成功（{mode_label}，双重验证：{label}，{ua_summary}）"
         else:
-            detail = f"管理员登录成功（{ua_summary}）"
+            detail = f"管理员登录成功（{mode_label}，{ua_summary}）"
         audit_log.record_event(app.DATA, "login.ok", actor="admin", ip=ip, target="admin", ok=True, detail=detail)
-        self.set_cookie = COOKIE + "=" + value + "; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=" + str(SESSION_SECONDS)
-        return self.send(200, {"ok": True, "data": {"csrf": session["csrf"]}})
+        return self.send(200, {"ok": True, "data": {"csrf": session["csrf"], "remembered": remember}})
 
     def _drain_small_disaster_body(self) -> None:
         if self.headers.get("Transfer-Encoding"):
@@ -1129,9 +1666,19 @@ class HostedHandler(app.Handler):
                 return self.login()
             except (ValueError, KeyError, OSError):
                 return self.send(400, {"error": "登录请求格式错误"})
+        if self.path == "/panel/api/passkeys/login/options":
+            return self.passkey_login_options()
+        if self.path == "/panel/api/passkeys/login/verify":
+            return self.passkey_login_verify()
         session = self.authorized()
         if not session:
             return self.send(401, {"error": "登录已过期，请重新登录"})
+        if self.path == "/panel/api/passkeys/register/options":
+            return self.passkey_register_options(session)
+        if self.path == "/panel/api/passkeys/register/verify":
+            return self.passkey_register_verify(session)
+        if self.path == "/panel/api/passkeys/delete":
+            return self.passkey_delete(session)
         if self.path == "/panel/api/disaster/verify":
             return self.disaster_verify(session)
         if self.path == "/panel/api/disaster/restore":
@@ -1186,18 +1733,26 @@ class HostedHandler(app.Handler):
                 if self.path == "/panel/api/totp/enable":
                     data = totp_auth.confirm_enable(app.DATA, code_str)
                     with AUTH_LOCK:
-                        revoked = _revoke_other_sessions_locked(session)
+                        revoked, disk_ok, unlinked = _revoke_other_sessions_with_sync_locked(session, now=now)
                     self._clear_sensitive_failures(ip)
                     data = dict(data, revoked_other_sessions=revoked)
-                    audit_log.record_event(app.DATA, ev_name, actor="admin", ip=ip, target="totp", ok=True, detail=f"已启用 TOTP 双重验证并签发 8 组恢复码（强制下线 {revoked} 个其他会话）")
+                    if not disk_ok:
+                        audit_log.record_event(app.DATA, ev_name, actor="admin", ip=ip, target="totp", ok=False, detail="已启用双重验证，但持久化会话文件清理失败")
+                        return self.send(500, {"ok": False, "error": "双重验证已启用，但持久化会话文件清理失败，请检查数据目录权限"})
+                    note_tail = "，写盘失败已安全删除旧会话文件" if unlinked else ""
+                    audit_log.record_event(app.DATA, ev_name, actor="admin", ip=ip, target="totp", ok=True, detail=f"已启用 TOTP 双重验证并签发 8 组恢复码（强制下线 {revoked} 个其他会话{note_tail}）")
                     return self.send(200, {"ok": True, "data": data})
                 if self.path == "/panel/api/totp/disable":
                     data = totp_auth.disable(app.DATA, code_str)
                     with AUTH_LOCK:
-                        revoked = _revoke_other_sessions_locked(session)
+                        revoked, disk_ok, unlinked = _revoke_other_sessions_with_sync_locked(session, now=now)
                     self._clear_sensitive_failures(ip)
                     data = dict(data, revoked_other_sessions=revoked)
-                    audit_log.record_event(app.DATA, ev_name, actor="admin", ip=ip, target="totp", ok=True, detail=f"已停用 TOTP 双重验证（强制下线 {revoked} 个其他会话）")
+                    if not disk_ok:
+                        audit_log.record_event(app.DATA, ev_name, actor="admin", ip=ip, target="totp", ok=False, detail="已停用双重验证，但持久化会话文件清理失败")
+                        return self.send(500, {"ok": False, "error": "双重验证已停用，但持久化会话文件清理失败，请检查数据目录权限"})
+                    note_tail = "，写盘失败已安全删除旧会话文件" if unlinked else ""
+                    audit_log.record_event(app.DATA, ev_name, actor="admin", ip=ip, target="totp", ok=True, detail=f"已停用 TOTP 双重验证（强制下线 {revoked} 个其他会话{note_tail}）")
                     return self.send(200, {"ok": True, "data": data})
                 data = totp_auth.regenerate_recovery_codes(app.DATA, code_str)
                 self._clear_sensitive_failures(ip)
@@ -1218,11 +1773,13 @@ class HostedHandler(app.Handler):
                 body = self.read_body()
             except (ValueError, OSError):
                 return self.send(400, {"ok": False, "error": "会话撤销请求格式不正确"})
-            others_only = body.get("others_only") is True
+            others_only = body.get("others_only") is True or body.get("scope") == "others"
             target_sid = str(body.get("session_id") or "").strip()
             if not others_only and not target_sid:
                 return self.send(400, {"ok": False, "error": "请指定要强制下线的会话"})
             revoked_count = 0
+            disk_ok = True
+            unlinked = False
             now = time.time()
             with AUTH_LOCK:
                 # Re-verify caller's session is still alive in SESSIONS under AUTH_LOCK (eliminates TOCTOU).
@@ -1230,7 +1787,7 @@ class HostedHandler(app.Handler):
                 if not still_alive:
                     return self.send(401, {"ok": False, "error": "登录已过期，请重新登录"})
                 if others_only:
-                    revoked_count = _revoke_other_sessions_locked(session)
+                    revoked_count, disk_ok, unlinked = _revoke_other_sessions_with_sync_locked(session, now=now)
                 else:
                     if target_sid == session.get("id"):
                         return self.send(400, {"ok": False, "error": "不能强制下线当前会话，如需退出请点击退出登录"})
@@ -1238,9 +1795,23 @@ class HostedHandler(app.Handler):
                     if found_key is None:
                         return self.send(404, {"ok": False, "error": "目标会话不存在或已过期"})
                     DISASTER_RESTORE_TICKETS.pop(SESSIONS[found_key].get("csrf"), None)
+                    _purge_session_passkey_challenges_locked(SESSIONS[found_key].get("id"))
                     del SESSIONS[found_key]
                     revoked_count = 1
+                    disk_ok, unlinked = _sync_revocation_to_disk_locked(now)
                 rows = self._public_sessions_locked(session)
+            if not disk_ok:
+                audit_log.record_event(
+                    app.DATA,
+                    "session.revoke",
+                    actor="admin",
+                    ip=ip,
+                    target="others" if others_only else target_sid,
+                    ok=False,
+                    detail="内存会话已移除，但持久化会话文件更新与清理均失败",
+                )
+                return self.send(500, {"ok": False, "error": "内存会话已移除，但持久化会话文件更新失败，请检查数据目录权限"})
+            note_tail = "（写盘失败，已安全删除旧会话文件）" if unlinked else ""
             audit_log.record_event(
                 app.DATA,
                 "session.revoke",
@@ -1248,18 +1819,25 @@ class HostedHandler(app.Handler):
                 ip=ip,
                 target="others" if others_only else target_sid,
                 ok=True,
-                detail=f"已强制下线 {revoked_count} 个活跃会话",
+                detail=f"已强制下线 {revoked_count} 个活跃会话{note_tail}",
             )
             return self.send(200, {"ok": True, "data": {"revoked_count": revoked_count, "sessions": rows}})
         if self.path == "/panel/api/logout":
             ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
+            now = time.time()
             with AUTH_LOCK:
                 DISASTER_RESTORE_TICKETS.pop(session["csrf"], None)
+                _purge_session_passkey_challenges_locked(session.get("id"))
                 for key in list(SESSIONS):
                     if SESSIONS[key] is session:
                         del SESSIONS[key]
-            audit_log.record_event(app.DATA, "login.logout", actor="admin", ip=ip, target="admin", ok=True, detail="管理员主动退出登录")
+                disk_ok, unlinked = _sync_revocation_to_disk_locked(now)
             self.set_cookie = COOKIE + "=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"
+            if not disk_ok:
+                audit_log.record_event(app.DATA, "login.logout", actor="admin", ip=ip, target="admin", ok=False, detail="内存会话已清除，但持久化会话文件更新与清理均失败")
+                return self.send(500, {"ok": False, "error": "当前会话已退出，但持久化会话文件清理失败，请检查数据目录权限"})
+            detail = "管理员主动退出登录（写盘失败，已安全删除旧会话文件）" if unlinked else "管理员主动退出登录"
+            audit_log.record_event(app.DATA, "login.logout", actor="admin", ip=ip, target="admin", ok=True, detail=detail)
             return self.send(200, {"ok": True, "data": {}})
         if self.path == "/panel/api/password":
             ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
@@ -1288,11 +1866,17 @@ class HostedHandler(app.Handler):
                     app.remote.atomic(AUTH, new_record)
                     SESSIONS.clear()
                     DISASTER_RESTORE_TICKETS.clear()
+                    _purge_session_passkey_challenges_locked(None)
                     SENSITIVE_OP_ATTEMPTS.pop(ip, None)
+                    disk_ok, unlinked = _sync_revocation_to_disk_locked(now)
             except (ValueError, KeyError, TypeError, OSError):
                 return self.send(500, {"ok": False, "error": "暂时无法保存新密码，请稍后重试"})
-            audit_log.record_event(app.DATA, "password.change", actor="admin", ip=ip, target="admin", ok=True, detail="管理员密码已更新并清空全部活跃会话")
             self.set_cookie = COOKIE + "=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"
+            if not disk_ok:
+                audit_log.record_event(app.DATA, "password.change", actor="admin", ip=ip, target="admin", ok=False, detail="管理员密码已更新，但持久化会话文件清理失败")
+                return self.send(500, {"ok": False, "error": "管理员密码已更新，但持久化会话文件清理失败，请检查数据目录权限"})
+            detail = "管理员密码已更新并清空全部活跃会话（写盘失败，已安全删除旧会话文件）" if unlinked else "管理员密码已更新并清空全部活跃会话"
+            audit_log.record_event(app.DATA, "password.change", actor="admin", ip=ip, target="admin", ok=True, detail=detail)
             return self.send(200, {"ok": True, "data": {}})
         self.path = self.path.removeprefix("/panel")
         return super().do_POST()
@@ -1362,6 +1946,8 @@ def start_rules_syncer(interval_sec=app.client_export.SR_RULES_SYNC_INTERVAL):
 
 
 def main():
+    with AUTH_LOCK:
+        _hydrate_sessions_locked(time.time())
     start_usage_sampler()
     start_rules_syncer()
     server = app.ThreadingHTTPServer(("127.0.0.1", 8080), HostedHandler)

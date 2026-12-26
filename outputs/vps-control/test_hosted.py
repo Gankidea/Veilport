@@ -26,12 +26,16 @@ class HostedTests(unittest.TestCase):
         self.auth_patch = patch.object(hosted, "AUTH", self.root / "admin.json")
         self.data_patch.start()
         self.auth_patch.start()
-        hosted.SESSIONS.clear()
+        hosted.reset_sessions_cache()
         hosted.ATTEMPTS.clear()
         hosted.TOTP_ATTEMPTS.clear()
         hosted.TOTP_PROMPT_ATTEMPTS.clear()
         hosted.TOTP_PROMPT_AUDIT_LAST.clear()
         hosted.SENSITIVE_OP_ATTEMPTS.clear()
+        hosted.PASSKEY_LOGIN_CHALLENGES.clear()
+        hosted.PASSKEY_REGISTER_CHALLENGES.clear()
+        hosted.PASSKEY_LOGIN_ATTEMPTS.clear()
+        hosted.PASSKEY_OPTIONS_ATTEMPTS.clear()
         hosted.DISASTER_RESTORE_TICKETS.clear()
         hosted.AUTH.write_text(json.dumps(hosted.password_record("test-password-123")))
         self.server = app.ThreadingHTTPServer(("127.0.0.1", 0), hosted.HostedHandler)
@@ -2188,6 +2192,1169 @@ class Phase2HostedSecurityTests(unittest.TestCase):
             raw_sym, hdrs_sym = hosted.render_home_html()
         self.assertEqual(raw_sym, default_home)
         self.assertEqual(hdrs_sym, {})
+
+    def test_remember_device_30d_persistence_restart_security_and_lifecycle(self):
+        import stat
+        import time as _time
+        import session_store
+        import totp_auth
+
+        sessions_file = self.root / "sessions.json"
+
+        # 1) Non-boolean remember values return HTTP 400
+        for bad_val in ("true", 1, 0, [], {}):
+            c_bad, _, b_bad = self.request(
+                "/panel/api/login",
+                {"username": "admin", "password": "test-password-123", "remember": bad_val},
+            )
+            self.assertEqual(c_bad, 400, (bad_val, b_bad))
+        self.assertFalse(sessions_file.exists())
+
+        # 2) Default / remember=False: Max-Age=43200, no sessions.json created, lost after restart
+        c_tmp, h_tmp, b_tmp = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "remember": False},
+            **{"X-Real-IP": "198.51.100.21", "User-Agent": "Mozilla/5.0 Chrome/130.0"},
+        )
+        self.assertEqual(c_tmp, 200)
+        self.assertIn("Max-Age=43200", h_tmp["Set-Cookie"])
+        self.assertFalse(sessions_file.exists())
+        auth_tmp = {"Cookie": h_tmp["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b_tmp)["data"]["csrf"]}
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_tmp)[0], 401)
+
+        # 3) remember=True: Max-Age=2592000, mode 0600, SHA-256 hash only (never raw cookie token)
+        c_rem, h_rem, b_rem = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "remember": True},
+            **{"X-Real-IP": "198.51.100.22", "User-Agent": "Mozilla/5.0 (Macintosh) Safari/605.1"},
+        )
+        self.assertEqual(c_rem, 200)
+        self.assertIn("Max-Age=2592000", h_rem["Set-Cookie"])
+        self.assertIn("HttpOnly", h_rem["Set-Cookie"])
+        self.assertIn("Secure", h_rem["Set-Cookie"])
+        self.assertIn("SameSite=Strict", h_rem["Set-Cookie"])
+        cookie_pair = h_rem["Set-Cookie"].split(";", 1)[0]
+        raw_token = cookie_pair.split("=", 1)[1]
+        token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        auth_rem = {"Cookie": cookie_pair, "X-CSRF-Token": json.loads(b_rem)["data"]["csrf"]}
+
+        self.assertTrue(sessions_file.is_file())
+        self.assertEqual(stat.S_IMODE(sessions_file.stat().st_mode), 0o600)
+        disk_raw = sessions_file.read_text(encoding="utf-8")
+        self.assertNotIn(raw_token, disk_raw)
+        self.assertIn(token_hash, disk_raw)
+        disk_doc = json.loads(disk_raw)
+        self.assertEqual(disk_doc["schema"], 1)
+        self.assertEqual(len(disk_doc["sessions"]), 1)
+        self.assertTrue(disk_doc["sessions"][0]["remembered"])
+
+        # Audit log notes remembered mode without leaking cookie token
+        c_aud, _, b_aud = self.request("/panel/api/audit?limit=5&event=login", **auth_rem)
+        self.assertEqual(c_aud, 200)
+        latest_login = json.loads(b_aud)["data"]["events"][0]
+        self.assertIn("记住本机", latest_login["detail"])
+        self.assertNotIn(raw_token, latest_login["detail"])
+
+        # 4) Simulated process restart (reset cache & hydration state): cookie still valid & sessions API returns remembered + expires_at
+        hosted.reset_sessions_cache()
+        c_sess, _, b_sess = self.request("/panel/api/sessions", **auth_rem)
+        self.assertEqual(c_sess, 200)
+        sess_rows = json.loads(b_sess)["data"]["sessions"]
+        self.assertEqual(len(sess_rows), 1)
+        self.assertTrue(sess_rows[0]["remembered"])
+        self.assertGreater(sess_rows[0]["expires_at"], int(_time.time()) + 29 * 86400)
+
+        # 5) High-risk operations in remembered session STILL enforce current admin password
+        c_pw_bad, _, _ = self.request(
+            "/panel/api/password",
+            {"old_password": "wrong-password", "new_password": "NewPassword999"},
+            **auth_rem,
+        )
+        self.assertEqual(c_pw_bad, 400)
+        c_totp_bad, _, _ = self.request("/panel/api/totp/setup", {"password": "wrong-password"}, **auth_rem)
+        self.assertEqual(c_totp_bad, 400)
+
+        # 6) last_seen disk write throttling (< 900s skips write; >= 900s flushes to disk)
+        initial_disk = json.loads(sessions_file.read_text(encoding="utf-8"))["sessions"][0]["last_seen"]
+        with patch.object(hosted.time, "time", return_value=initial_disk + 120):
+            self.assertEqual(self.request("/panel/api/session", **auth_rem)[0], 200)
+        after_short = json.loads(sessions_file.read_text(encoding="utf-8"))["sessions"][0]["last_seen"]
+        self.assertEqual(after_short, initial_disk)
+        with patch.object(hosted.time, "time", return_value=initial_disk + 950):
+            self.assertEqual(self.request("/panel/api/session", **auth_rem)[0], 200)
+        after_flush = json.loads(sessions_file.read_text(encoding="utf-8"))["sessions"][0]["last_seen"]
+        self.assertEqual(after_flush, initial_disk + 950)
+
+        # 7) Single revoke, scope=others revoke, TOTP enable/disable, logout, password change all sync sessions.json (no resurrection)
+        c_rem2, h_rem2, b_rem2 = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "remember": True},
+            **{"X-Real-IP": "198.51.100.23"},
+        )
+        self.assertEqual(c_rem2, 200)
+        auth_rem2 = {"Cookie": h_rem2["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b_rem2)["data"]["csrf"]}
+        c_rem3, h_rem3, b_rem3 = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "remember": True},
+            **{"X-Real-IP": "198.51.100.24"},
+        )
+        self.assertEqual(c_rem3, 200)
+        auth_rem3 = {"Cookie": h_rem3["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b_rem3)["data"]["csrf"]}
+
+        rows = json.loads(self.request("/panel/api/sessions", **auth_rem)[2])["data"]["sessions"]
+        sid2 = next(r["id"] for r in rows if r["ip"] == "198.51.100.23")
+        self.assertEqual(self.request("/panel/api/sessions/revoke", {"session_id": sid2}, **auth_rem)[0], 200)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_rem2)[0], 401)
+        self.assertEqual(self.request("/panel/api/session", **auth_rem)[0], 200)
+        self.assertEqual(self.request("/panel/api/session", **auth_rem3)[0], 200)
+
+        # scope="others" revokes auth_rem3 and syncs disk
+        self.assertEqual(self.request("/panel/api/sessions/revoke", {"scope": "others"}, **auth_rem)[0], 200)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_rem3)[0], 401)
+        self.assertEqual(self.request("/panel/api/session", **auth_rem)[0], 200)
+
+        # TOTP enable revokes other remembered session, keeps current remembered session on disk
+        c_other, h_other, b_other = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "remember": True},
+            **{"X-Real-IP": "198.51.100.25"},
+        )
+        self.assertEqual(c_other, 200)
+        auth_other = {"Cookie": h_other["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b_other)["data"]["csrf"]}
+        c_setup, _, b_setup = self.request("/panel/api/totp/setup", {"password": "test-password-123"}, **auth_rem)
+        self.assertEqual(c_setup, 200)
+        secret = json.loads(b_setup)["data"]["secret"]
+        now_step = int(_time.time()) // 30
+        c_en, _, b_en = self.request(
+            "/panel/api/totp/enable",
+            {"password": "test-password-123", "code": totp_auth.totp_code(secret, step=now_step)},
+            **auth_rem,
+        )
+        self.assertEqual(c_en, 200)
+        rec_codes = json.loads(b_en)["data"]["recovery_codes"]
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_other)[0], 401)
+        self.assertEqual(self.request("/panel/api/session", **auth_rem)[0], 200)
+
+        # TOTP disable also revokes other remembered sessions while keeping current
+        c_other2, h_other2, b_other2 = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "totp_code": rec_codes[0], "remember": True},
+            **{"X-Real-IP": "198.51.100.26"},
+        )
+        self.assertEqual(c_other2, 200)
+        auth_other2 = {"Cookie": h_other2["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b_other2)["data"]["csrf"]}
+        c_dis, _, _ = self.request(
+            "/panel/api/totp/disable",
+            {"password": "test-password-123", "code": rec_codes[1]},
+            **auth_rem,
+        )
+        self.assertEqual(c_dis, 200)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_other2)[0], 401)
+        self.assertEqual(self.request("/panel/api/session", **auth_rem)[0], 200)
+
+        # Logout removes session from disk -> no resurrection
+        self.assertEqual(self.request("/panel/api/logout", {}, **auth_rem)[0], 200)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_rem)[0], 401)
+        self.assertEqual(json.loads(sessions_file.read_text(encoding="utf-8"))["sessions"], [])
+
+        # 8) Exceeding 8 sessions triggers LRU eviction & syncs sessions.json + DISASTER_RESTORE_TICKETS
+        auths = []
+        base_ts = int(_time.time())
+        for idx in range(9):
+            with patch.object(hosted.time, "time", return_value=base_ts + idx * 10):
+                c_i, h_i, b_i = self.request(
+                    "/panel/api/login",
+                    {"username": "admin", "password": "test-password-123", "remember": True},
+                    **{"X-Real-IP": f"198.51.100.{40 + idx}"},
+                )
+            self.assertEqual(c_i, 200)
+            a_i = {"Cookie": h_i["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b_i)["data"]["csrf"]}
+            auths.append(a_i)
+            if idx == 0:
+                hosted.DISASTER_RESTORE_TICKETS[a_i["X-CSRF-Token"]] = {"ticket": "t0", "expires": base_ts + 999}
+        self.assertNotIn(auths[0]["X-CSRF-Token"], hosted.DISASTER_RESTORE_TICKETS)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auths[0])[0], 401)
+        self.assertEqual(self.request("/panel/api/session", **auths[-1])[0], 200)
+        self.assertEqual(len(json.loads(sessions_file.read_text(encoding="utf-8"))["sessions"]), 8)
+
+        # 9) Password change wipes ALL remembered sessions from memory & disk
+        c_pw_ok, _, _ = self.request(
+            "/panel/api/password",
+            {"old_password": "test-password-123", "new_password": "ChangedPass456"},
+            **auths[-1],
+        )
+        self.assertEqual(c_pw_ok, 200)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auths[-1])[0], 401)
+        self.assertEqual(self.request("/panel/api/session", **auths[1])[0], 401)
+        self.assertEqual(json.loads(sessions_file.read_text(encoding="utf-8"))["sessions"], [])
+
+        # 10) Fail-safe degradation on corrupt JSON / malformed schema / directory / symlink sessions.json
+        c_ok, h_ok, b_ok = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "ChangedPass456", "remember": True},
+        )
+        self.assertEqual(c_ok, 200)
+        auth_ok = {"Cookie": h_ok["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b_ok)["data"]["csrf"]}
+
+        # Corrupt JSON
+        sessions_file.write_text("{corrupt json", encoding="utf-8")
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_ok)[0], 401)
+
+        # Malformed schema / invalid record
+        sessions_file.write_text(json.dumps({"schema": 1, "sessions": [{"token_hash": "bad", "remembered": True}]}), encoding="utf-8")
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_ok)[0], 401)
+
+        # Symlink sessions.json
+        sessions_file.unlink()
+        outside = self.root / "outside-sessions.json"
+        outside.write_text(json.dumps({"schema": 1, "sessions": []}), encoding="utf-8")
+        sessions_file.symlink_to(outside)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_ok)[0], 401)
+        self.assertFalse(session_store.save_remembered_sessions(self.root, hosted.SESSIONS))
+        sessions_file.unlink()
+
+        # Directory sessions.json
+        sessions_file.mkdir()
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth_ok)[0], 401)
+        self.assertFalse(session_store.save_remembered_sessions(self.root, hosted.SESSIONS))
+        sessions_file.rmdir()
+
+    def test_remember_device_write_failure_no_resurrection_and_safe_cleanup(self):
+        import time as _time
+        import session_store
+
+        sessions_file = self.root / "sessions.json"
+
+        # 1) Logout write failure with safe unlink fallback: removes stale sessions.json, no resurrection in-process or after restart
+        c1, h1, b1 = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "remember": True},
+        )
+        self.assertEqual(c1, 200)
+        auth1 = {"Cookie": h1["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b1)["data"]["csrf"]}
+        self.assertTrue(sessions_file.is_file())
+        with patch.object(session_store, "save_remembered_sessions", return_value=False):
+            c_out, _, _ = self.request("/panel/api/logout", {}, **auth1)
+        self.assertEqual(c_out, 200)
+        self.assertFalse(sessions_file.exists())
+        self.assertEqual(self.request("/panel/api/session", **auth1)[0], 401)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth1)[0], 401)
+
+        # 2) Logout when BOTH write AND unlink fail: returns 500, does NOT re-hydrate stale file in-process when SESSIONS is empty
+        c2, h2, b2 = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "remember": True},
+        )
+        self.assertEqual(c2, 200)
+        auth2 = {"Cookie": h2["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b2)["data"]["csrf"]}
+        with patch.object(session_store, "save_remembered_sessions", return_value=False), \
+                patch.object(session_store, "clear_remembered_sessions_file", return_value=False):
+            c_out_fail, h_out_fail, _ = self.request("/panel/api/logout", {}, **auth2)
+        self.assertEqual(c_out_fail, 500)
+        self.assertIn("Max-Age=0", h_out_fail.get("Set-Cookie", ""))
+        self.assertEqual(hosted.SESSIONS, {})
+        # Crucial P0-1 regression check: even though sessions.json is still on disk and SESSIONS is empty, must NOT re-hydrate!
+        self.assertTrue(sessions_file.is_file())
+        self.assertEqual(self.request("/panel/api/session", **auth2)[0], 401)
+
+        # 3) Password change write failure with safe unlink fallback -> unlinks sessions.json & no resurrection
+        c3, h3, b3 = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "test-password-123", "remember": True},
+        )
+        self.assertEqual(c3, 200)
+        auth3 = {"Cookie": h3["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b3)["data"]["csrf"]}
+        with patch.object(session_store, "save_remembered_sessions", return_value=False):
+            c_pw1, _, _ = self.request(
+                "/panel/api/password",
+                {"old_password": "test-password-123", "new_password": "NewPassStep1"},
+                **auth3,
+            )
+        self.assertEqual(c_pw1, 200)
+        self.assertFalse(sessions_file.exists())
+        self.assertEqual(self.request("/panel/api/session", **auth3)[0], 401)
+        hosted.reset_sessions_cache()
+        self.assertEqual(self.request("/panel/api/session", **auth3)[0], 401)
+
+        # 4) Password change when BOTH write AND unlink fail -> returns 500 + audit ok=False + NO in-process resurrection
+        c4, h4, b4 = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "NewPassStep1", "remember": True},
+        )
+        self.assertEqual(c4, 200)
+        auth4 = {"Cookie": h4["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b4)["data"]["csrf"]}
+        with patch.object(session_store, "save_remembered_sessions", return_value=False), \
+                patch.object(session_store, "clear_remembered_sessions_file", return_value=False):
+            c_pw2, h_pw2, b_pw2 = self.request(
+                "/panel/api/password",
+                {"old_password": "NewPassStep1", "new_password": "NewPassStep2"},
+                **auth4,
+            )
+        self.assertEqual(c_pw2, 500)
+        self.assertIn("Max-Age=0", h_pw2.get("Set-Cookie", ""))
+        self.assertIn("持久化会话文件清理失败", json.loads(b_pw2)["error"])
+        self.assertTrue(sessions_file.is_file())
+        self.assertEqual(self.request("/panel/api/session", **auth4)[0], 401)
+        events = app.audit_log.query_events(self.root, limit=5, event_prefix="password")
+        self.assertFalse(events[0]["ok"])
+
+        # 5) P2-3: last_seen flush failure must NOT advance last_persisted_seen so next request retries
+        c5, h5, b5 = self.request(
+            "/panel/api/login",
+            {"username": "admin", "password": "NewPassStep2", "remember": True},
+        )
+        self.assertEqual(c5, 200)
+        auth5 = {"Cookie": h5["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b5)["data"]["csrf"]}
+        raw_t5 = auth5["Cookie"].split("=", 1)[1]
+        k5 = hashlib.sha256(raw_t5.encode("utf-8")).hexdigest()
+        init_persisted = hosted.SESSIONS[k5]["last_persisted_seen"]
+        t_later = init_persisted + 950
+        with patch.object(hosted.time, "time", return_value=t_later), \
+                patch.object(session_store, "save_remembered_sessions", return_value=False):
+            self.assertEqual(self.request("/panel/api/session", **auth5)[0], 200)
+        self.assertEqual(hosted.SESSIONS[k5]["last_persisted_seen"], init_persisted)
+        with patch.object(hosted.time, "time", return_value=t_later + 5):
+            self.assertEqual(self.request("/panel/api/session", **auth5)[0], 200)
+        self.assertEqual(hosted.SESSIONS[k5]["last_persisted_seen"], t_later + 5)
+        self.assertEqual(json.loads(sessions_file.read_text(encoding="utf-8"))["sessions"][0]["last_seen"], t_later + 5)
+
+    # ---------- Item 81: Passkey / WebAuthn real-crypto & adversarial tests ----------
+
+    @classmethod
+    def _cbor_encode(cls, val) -> bytes:
+        import struct
+        if val is None:
+            return b"\xf6"
+        if isinstance(val, bool):
+            return b"\xf5" if val else b"\xf4"
+        if isinstance(val, int):
+            if val >= 0:
+                major, n = 0, val
+            else:
+                major, n = 1, -1 - val
+            if n < 24:
+                return bytes([(major << 5) | n])
+            if n < 256:
+                return bytes([(major << 5) | 24, n])
+            if n < 65536:
+                return bytes([(major << 5) | 25]) + struct.pack(">H", n)
+            if n < (1 << 32):
+                return bytes([(major << 5) | 26]) + struct.pack(">I", n)
+            return bytes([(major << 5) | 27]) + struct.pack(">Q", n)
+        if isinstance(val, bytes):
+            n = len(val)
+            hdr = cls._cbor_encode(n)
+            return bytes([0x40 | (hdr[0] & 0x1F)]) + hdr[1:] + val
+        if isinstance(val, str):
+            raw = val.encode("utf-8")
+            hdr = cls._cbor_encode(len(raw))
+            return bytes([0x60 | (hdr[0] & 0x1F)]) + hdr[1:] + raw
+        if isinstance(val, list):
+            hdr = cls._cbor_encode(len(val))
+            return bytes([0x80 | (hdr[0] & 0x1F)]) + hdr[1:] + b"".join(cls._cbor_encode(x) for x in val)
+        if isinstance(val, dict):
+            hdr = cls._cbor_encode(len(val))
+            out = bytearray(bytes([0xA0 | (hdr[0] & 0x1F)]) + hdr[1:])
+            for k, v in val.items():
+                out.extend(cls._cbor_encode(k))
+                out.extend(cls._cbor_encode(v))
+            return bytes(out)
+        raise TypeError(f"Unsupported CBOR type: {type(val)}")
+
+    @staticmethod
+    def _der_read_tlv(data: bytes, offset: int = 0) -> tuple[int, bytes, int]:
+        tag = data[offset]
+        offset += 1
+        first = data[offset]
+        offset += 1
+        if first < 0x80:
+            length = first
+        else:
+            nbytes = first & 0x7F
+            length = int.from_bytes(data[offset:offset + nbytes], "big")
+            offset += nbytes
+        return tag, data[offset:offset + length], offset + length
+
+    @classmethod
+    def _generate_openssl_keypair(cls, alg: str, work_dir: Path, prefix: str) -> tuple[Path, dict]:
+        import subprocess
+        priv = work_dir / f"{prefix}.priv.pem"
+        pub_der_path = work_dir / f"{prefix}.pub.der"
+        if alg == "ES256":
+            subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(priv)], check=True, capture_output=True)
+            subprocess.run(["openssl", "pkey", "-in", str(priv), "-pubout", "-outform", "DER", "-out", str(pub_der_path)], check=True, capture_output=True)
+            spki = pub_der_path.read_bytes()
+            _, seq_body, _ = cls._der_read_tlv(spki, 0)
+            _, _, after_alg = cls._der_read_tlv(seq_body, 0)
+            _, bit_str, _ = cls._der_read_tlv(seq_body, after_alg)
+            point = bit_str[1:]  # skip unused-bits 0x00
+            assert len(point) == 65 and point[0] == 0x04
+            cose = {1: 2, 3: -7, -1: 1, -2: point[1:33], -3: point[33:65]}
+            return priv, cose
+        if alg == "RS256":
+            subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(priv)], check=True, capture_output=True)
+            subprocess.run(["openssl", "pkey", "-in", str(priv), "-pubout", "-outform", "DER", "-out", str(pub_der_path)], check=True, capture_output=True)
+            spki = pub_der_path.read_bytes()
+            _, seq_body, _ = cls._der_read_tlv(spki, 0)
+            _, _, after_alg = cls._der_read_tlv(seq_body, 0)
+            _, bit_str, _ = cls._der_read_tlv(seq_body, after_alg)
+            rsa_der = bit_str[1:]
+            _, rsa_body, _ = cls._der_read_tlv(rsa_der, 0)
+            _, n_raw, pos = cls._der_read_tlv(rsa_body, 0)
+            _, e_raw, _ = cls._der_read_tlv(rsa_body, pos)
+            cose = {1: 3, 3: -257, -1: n_raw.lstrip(b"\x00"), -2: e_raw.lstrip(b"\x00")}
+            return priv, cose
+        raise ValueError(alg)
+
+    @classmethod
+    def _build_attestation_credential(
+        cls,
+        *,
+        cred_id: bytes,
+        cose_key: dict,
+        challenge: str,
+        rp_id: str,
+        origin: str,
+        flags: int = 0x45,  # UP | UV | AT
+        sign_count: int = 1,
+        cross_origin: bool | None = False,
+        trailing_bytes: bytes = b"",
+    ) -> dict:
+        import struct
+        import webauthn_auth
+        client_obj = {"type": "webauthn.create", "challenge": challenge, "origin": origin}
+        if cross_origin is not None:
+            client_obj["crossOrigin"] = cross_origin
+        client_bytes = json.dumps(client_obj, separators=(",", ":")).encode("utf-8")
+        rp_hash = hashlib.sha256(rp_id.encode("utf-8")).digest()
+        aaguid = b"\x00" * 16
+        auth_data = (
+            rp_hash
+            + bytes([flags])
+            + struct.pack(">I", sign_count)
+            + aaguid
+            + struct.pack(">H", len(cred_id))
+            + cred_id
+            + cls._cbor_encode(cose_key)
+            + trailing_bytes
+        )
+        att_obj = cls._cbor_encode({"fmt": "none", "attStmt": {}, "authData": auth_data})
+        cid_b64 = webauthn_auth.b64url_encode(cred_id)
+        return {
+            "id": cid_b64,
+            "rawId": cid_b64,
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": webauthn_auth.b64url_encode(client_bytes),
+                "attestationObject": webauthn_auth.b64url_encode(att_obj),
+                "transports": ["internal"],
+            },
+        }
+
+    @classmethod
+    def _build_assertion_credential(
+        cls,
+        *,
+        priv_pem: Path,
+        cred_id: bytes,
+        challenge: str,
+        rp_id: str,
+        origin: str,
+        flags: int = 0x05,  # UP | UV
+        sign_count: int = 2,
+        cross_origin: bool | None = False,
+        tamper_sig: bool = False,
+        auth_rp_id: str | None = None,
+        extra_auth_data: bytes = b"",
+    ) -> dict:
+        import struct
+        import subprocess
+        import webauthn_auth
+        client_obj = {"type": "webauthn.get", "challenge": challenge, "origin": origin}
+        if cross_origin is not None:
+            client_obj["crossOrigin"] = cross_origin
+        client_bytes = json.dumps(client_obj, separators=(",", ":")).encode("utf-8")
+        rp_hash = hashlib.sha256((auth_rp_id or rp_id).encode("utf-8")).digest()
+        auth_data = rp_hash + bytes([flags]) + struct.pack(">I", sign_count) + extra_auth_data
+        signed_data = auth_data + hashlib.sha256(client_bytes).digest()
+        with tempfile.TemporaryDirectory() as td:
+            msg_p = Path(td) / "msg.bin"
+            sig_p = Path(td) / "sig.bin"
+            msg_p.write_bytes(signed_data)
+            subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(priv_pem), "-out", str(sig_p), str(msg_p)], check=True, capture_output=True)
+            sig_bytes = bytearray(sig_p.read_bytes())
+        if tamper_sig:
+            sig_bytes[-1] ^= 0xFF
+        cid_b64 = webauthn_auth.b64url_encode(cred_id)
+        return {
+            "id": cid_b64,
+            "rawId": cid_b64,
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": webauthn_auth.b64url_encode(client_bytes),
+                "authenticatorData": webauthn_auth.b64url_encode(auth_data),
+                "signature": webauthn_auth.b64url_encode(bytes(sig_bytes)),
+            },
+        }
+
+    def test_webauthn_cbor_spki_rp_origin_and_storage_security_unit(self):
+        import webauthn_auth
+
+        # 1) Minimal RFC 8949 CBOR valid round-trip & strict DoS / malformed guards
+        sample = {"a": 1, "b": -7, "c": b"\x01\x02", "d": [True, False, None, "ok"]}
+        self.assertEqual(webauthn_auth.decode_cbor(self._cbor_encode(sample)), sample)
+        # Trailing garbage rejected
+        with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+            webauthn_auth.decode_cbor(self._cbor_encode(sample) + b"\x00")
+        # Oversized > 16 KiB rejected
+        with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+            webauthn_auth.decode_cbor(b"\x00" * (webauthn_auth.MAX_CBOR_BYTES + 1))
+        # Depth > 8 rejected
+        deep = b"\x81" * 9 + b"\x00"
+        with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+            webauthn_auth.decode_cbor(deep)
+        # > 64 container items rejected
+        with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+            webauthn_auth.decode_cbor(self._cbor_encode(list(range(65))))
+        # Indefinite-length map/array/bytes rejected
+        for indef in (b"\xbf\xff", b"\x9f\xff", b"\x5f\xff"):
+            with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+                webauthn_auth.decode_cbor(indef)
+        # Duplicate keys in CBOR map rejected
+        dup_map = b"\xa2\x01\x02\x01\x03"  # {1: 2, 1: 3}
+        with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+            webauthn_auth.decode_cbor(dup_map)
+
+        # 2) COSE key validation: reject off-curve P-256 point, <2048-bit RSA, even e, unsupported alg
+        with tempfile.TemporaryDirectory() as key_dir:
+            _, ec_cose = self._generate_openssl_keypair("ES256", Path(key_dir), "ec")
+            alg_name, cose_alg, pem = webauthn_auth.cose_key_to_spki_pem(ec_cose)
+            self.assertEqual((alg_name, cose_alg), ("ES256", -7))
+            self.assertIn("-----BEGIN PUBLIC KEY-----", pem)
+            bad_ec = dict(ec_cose)
+            bad_y = bytearray(ec_cose[-3])
+            bad_y[-1] ^= 0x01
+            bad_ec[-3] = bytes(bad_y)
+            with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+                webauthn_auth.cose_key_to_spki_pem(bad_ec)
+
+            # < 2048-bit RSA rejected
+            small_n = ((1 << 1023) | 1).to_bytes(128, "big")
+            with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+                webauthn_auth.cose_key_to_spki_pem({1: 3, 3: -257, -1: small_n, -2: (65537).to_bytes(3, "big")})
+            # Even exponent rejected
+            big_n = ((1 << 2047) | 1).to_bytes(256, "big")
+            with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+                webauthn_auth.cose_key_to_spki_pem({1: 3, 3: -257, -1: big_n, -2: b"\x04"})
+            # Unsupported EdDSA (-8) rejected
+            with self.assertRaises(webauthn_auth.PasskeyVerificationError):
+                webauthn_auth.cose_key_to_spki_pem({1: 1, 3: -8, -1: 6, -2: b"\x01" * 32})
+
+        # 3) Server-side RP ID / Origin derivation (incl. P1-3 numeric TLD / inet_aton / >253B / punycode)
+        self.assertEqual(webauthn_auth.derive_rp_and_origin("example.com", "https"), ("example.com", "https://example.com"))
+        self.assertEqual(webauthn_auth.derive_rp_and_origin("localhost:18080", ""), ("localhost", "http://localhost:18080"))
+        self.assertEqual(
+            webauthn_auth.derive_rp_and_origin("sub.xn--fiqs8s.xn--fiq228c5hs", "https"),
+            ("sub.xn--fiqs8s.xn--fiq228c5hs", "https://sub.xn--fiqs8s.xn--fiq228c5hs"),
+        )
+        overlong_domain = ("a" * 62 + ".") * 4 + "example.com"  # 263 chars (> 253)
+        overlong_256 = ("a" * 61 + ".") * 4 + "abcd.com"  # 256 chars (> 253)
+        for bad_host, bad_proto in (
+            ("127.0.0.1:8080", "http"),
+            ("127.1", "https"),
+            ("192.168.1", "https"),
+            ("example.123", "https"),
+            (overlong_domain, "https"),
+            (overlong_256, "https"),
+            ("198.51.100.1", "https"),
+            ("[::1]:8080", "http"),
+            ("example.com", "http"),
+            ("example.com\r\nX: y", "https"),
+            ("", "https"),
+        ):
+            with self.assertRaises(ValueError, msg=(bad_host, bad_proto)):
+                webauthn_auth.derive_rp_and_origin(bad_host, bad_proto)
+
+        # 4) Fail-closed passkeys.json & session_store schema boolean trap (P2-1)
+        import session_store
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            self.assertEqual(webauthn_auth.list_passkeys(d), [])
+            pf = d / "passkeys.json"
+            # P2-1: schema: true must be rejected (bool is subclass of int in Python)
+            pf.write_text('{"schema": true, "credentials": []}', encoding="utf-8")
+            with self.assertRaises(webauthn_auth.PasskeyConfigError):
+                webauthn_auth.list_passkeys(d)
+            sf = d / "sessions.json"
+            sf.write_text('{"schema": true, "sessions": []}', encoding="utf-8")
+            self.assertEqual(session_store.load_remembered_sessions(d), {})
+            sf.unlink()
+            # Non-finite JSON constant (NaN) rejected
+            pf.write_text('{"schema": 1, "credentials": [{"sign_count": NaN}]}', encoding="utf-8")
+            with self.assertRaises(webauthn_auth.PasskeyConfigError):
+                webauthn_auth.list_passkeys(d)
+            # Oversized > 256 KiB rejected
+            pf.write_text(" " * (webauthn_auth.MAX_PASSKEYS_FILE_BYTES + 10), encoding="utf-8")
+            with self.assertRaises(webauthn_auth.PasskeyConfigError):
+                webauthn_auth.list_passkeys(d)
+            # Directory instead of file rejected
+            pf.unlink()
+            pf.mkdir()
+            with self.assertRaises(webauthn_auth.PasskeyConfigError):
+                webauthn_auth.list_passkeys(d)
+            pf.rmdir()
+            # Symlink rejected
+            target = d / "outside.json"
+            target.write_text('{"schema": 1, "credentials": []}', encoding="utf-8")
+            pf.symlink_to(target)
+            with self.assertRaises(webauthn_auth.PasskeyConfigError):
+                webauthn_auth.list_passkeys(d)
+
+    def test_passkey_es256_rs256_full_lifecycle_remember_totp_bypass_and_persistence(self):
+        import stat
+        import time as _time
+        import totp_auth
+
+        # 1) Initially unavailable, zero leakage
+        c0, _, b0 = self.request("/panel/api/passkeys/available")
+        self.assertEqual(c0, 200)
+        self.assertEqual(json.loads(b0), {"ok": True, "available": False})
+
+        auth = self.login()
+
+        # Enable TOTP 2FA so we also verify Passkey login bypasses 2FA while password login keeps TOTP fallback
+        c_ts, _, b_ts = self.request("/panel/api/totp/setup", {"password": "test-password-123"}, **auth)
+        self.assertEqual(c_ts, 200)
+        totp_secret = json.loads(b_ts)["data"]["secret"]
+        c_te, _, b_te = self.request(
+            "/panel/api/totp/enable",
+            {"password": "test-password-123", "code": totp_auth.totp_code(totp_secret, step=int(_time.time()) // 30)},
+            **auth,
+        )
+        self.assertEqual(c_te, 200)
+        recovery_codes = json.loads(b_te)["data"]["recovery_codes"]
+
+        with tempfile.TemporaryDirectory() as key_dir:
+            kd = Path(key_dir)
+            es_priv, es_cose = self._generate_openssl_keypair("ES256", kd, "es256")
+            rs_priv, rs_cose = self._generate_openssl_keypair("RS256", kd, "rs256")
+            es_cid = b"es256-cred-0001-bytes"
+            rs_cid = b"rs256-cred-0002-bytes"
+
+            # Wrong current_password rejected
+            c_bad_pw, _, _ = self.request(
+                "/panel/api/passkeys/register/options",
+                {"current_password": "wrong-password", "name": "MacBook Touch ID"},
+                **auth,
+            )
+            self.assertEqual(c_bad_pw, 400)
+
+            # 2) Register ES256 passkey
+            c_ro1, _, b_ro1 = self.request(
+                "/panel/api/passkeys/register/options",
+                {"current_password": "test-password-123", "name": "MacBook Touch ID"},
+                **auth,
+            )
+            self.assertEqual(c_ro1, 200, b_ro1)
+            ro1 = json.loads(b_ro1)["data"]
+            self.assertEqual(ro1["publicKey"]["rp"]["id"], "example.com")
+            self.assertEqual(ro1["publicKey"]["authenticatorSelection"]["userVerification"], "required")
+            att1 = self._build_attestation_credential(
+                cred_id=es_cid,
+                cose_key=es_cose,
+                challenge=ro1["publicKey"]["challenge"],
+                rp_id="example.com",
+                origin="https://example.com",
+                sign_count=1,
+            )
+            c_rv1, _, b_rv1 = self.request(
+                "/panel/api/passkeys/register/verify",
+                {"challenge_id": ro1["challenge_id"], "credential": att1},
+                **auth,
+            )
+            self.assertEqual(c_rv1, 200, b_rv1)
+            rv1 = json.loads(b_rv1)["data"]
+            self.assertEqual(rv1["passkey"]["alg"], "ES256")
+            self.assertEqual(rv1["passkey"]["name"], "MacBook Touch ID")
+            self.assertNotIn("public_key_pem", rv1["passkey"])
+
+            # passkeys.json mode 0o600
+            pk_file = self.root / "passkeys.json"
+            self.assertTrue(pk_file.is_file())
+            self.assertEqual(stat.S_IMODE(pk_file.stat().st_mode), 0o600)
+
+            # Duplicate credential_id rejected
+            c_ro_dup, _, b_ro_dup = self.request(
+                "/panel/api/passkeys/register/options",
+                {"current_password": "test-password-123", "name": "Dup Key"},
+                **auth,
+            )
+            self.assertEqual(c_ro_dup, 200)
+            ro_dup = json.loads(b_ro_dup)["data"]
+            self.assertEqual(len(ro_dup["publicKey"]["excludeCredentials"]), 1)
+            att_dup = self._build_attestation_credential(
+                cred_id=es_cid,
+                cose_key=es_cose,
+                challenge=ro_dup["publicKey"]["challenge"],
+                rp_id="example.com",
+                origin="https://example.com",
+                sign_count=1,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": ro_dup["challenge_id"], "credential": att_dup}, **auth)[0],
+                400,
+            )
+
+            # 3) Register RS256 passkey (sign_count=0 to test Apple iCloud Keychain 0 -> 0 compatibility)
+            c_ro2, _, b_ro2 = self.request(
+                "/panel/api/passkeys/register/options",
+                {"current_password": "test-password-123", "name": "iPhone Face ID"},
+                **auth,
+            )
+            self.assertEqual(c_ro2, 200)
+            ro2 = json.loads(b_ro2)["data"]
+            att2 = self._build_attestation_credential(
+                cred_id=rs_cid,
+                cose_key=rs_cose,
+                challenge=ro2["publicKey"]["challenge"],
+                rp_id="example.com",
+                origin="https://example.com",
+                sign_count=0,
+            )
+            c_rv2, _, b_rv2 = self.request(
+                "/panel/api/passkeys/register/verify",
+                {"challenge_id": ro2["challenge_id"], "credential": att2},
+                **auth,
+            )
+            self.assertEqual(c_rv2, 200, b_rv2)
+            self.assertEqual(json.loads(b_rv2)["data"]["passkey"]["alg"], "RS256")
+
+            # Available now returns True with zero metadata leakage
+            c_av, _, b_av = self.request("/panel/api/passkeys/available")
+            self.assertEqual(c_av, 200)
+            self.assertEqual(json.loads(b_av), {"ok": True, "available": True})
+
+            # 4) Passkey login (ES256, signCount 1 -> 2, remember=True -> 30d persistent + restart + bypass TOTP)
+            c_lo1, _, b_lo1 = self.request("/panel/api/passkeys/login/options", {})
+            self.assertEqual(c_lo1, 200)
+            lo1 = json.loads(b_lo1)["data"]
+            self.assertEqual(lo1["publicKey"]["allowCredentials"], [])
+            self.assertEqual(lo1["publicKey"]["userVerification"], "required")
+
+            # Non-boolean remember value rejected with 400 without consuming good flow? (separate challenge)
+            c_bad_rem, _, _ = self.request(
+                "/panel/api/passkeys/login/verify",
+                {"challenge_id": "x", "credential": {}, "remember": "yes"},
+            )
+            self.assertEqual(c_bad_rem, 400)
+
+            asr1 = self._build_assertion_credential(
+                priv_pem=es_priv,
+                cred_id=es_cid,
+                challenge=lo1["publicKey"]["challenge"],
+                rp_id="example.com",
+                origin="https://example.com",
+                sign_count=2,
+            )
+            c_lv1, h_lv1, b_lv1 = self.request(
+                "/panel/api/passkeys/login/verify",
+                {"challenge_id": lo1["challenge_id"], "credential": asr1, "remember": True},
+                **{"X-Real-IP": "198.51.100.51", "User-Agent": "Mozilla/5.0 (Macintosh) Safari/605.1"},
+            )
+            self.assertEqual(c_lv1, 200, b_lv1)
+            self.assertIn("Max-Age=2592000", h_lv1["Set-Cookie"])
+            self.assertTrue(json.loads(b_lv1)["data"]["remembered"])
+            auth_pk = {"Cookie": h_lv1["Set-Cookie"].split(";", 1)[0], "X-CSRF-Token": json.loads(b_lv1)["data"]["csrf"]}
+            # Survives simulated process restart via sessions.json
+            hosted.reset_sessions_cache()
+            self.assertEqual(self.request("/panel/api/session", **auth_pk)[0], 200)
+
+            # 5) Passkey login (RS256, signCount 0 -> 0 allowed for iCloud Keychain, remember=False -> 12h)
+            c_lo2, _, b_lo2 = self.request("/panel/api/passkeys/login/options", {})
+            self.assertEqual(c_lo2, 200)
+            lo2 = json.loads(b_lo2)["data"]
+            asr2 = self._build_assertion_credential(
+                priv_pem=rs_priv,
+                cred_id=rs_cid,
+                challenge=lo2["publicKey"]["challenge"],
+                rp_id="example.com",
+                origin="https://example.com",
+                sign_count=0,
+            )
+            c_lv2, h_lv2, b_lv2 = self.request(
+                "/panel/api/passkeys/login/verify",
+                {"challenge_id": lo2["challenge_id"], "credential": asr2, "remember": False},
+                **{"X-Real-IP": "198.51.100.52"},
+            )
+            self.assertEqual(c_lv2, 200, b_lv2)
+            self.assertIn("Max-Age=43200", h_lv2["Set-Cookie"])
+
+            # Verify GET /panel/api/passkeys updated last_used_at and excludes public_key_pem
+            c_ls, _, b_ls = self.request("/panel/api/passkeys", **auth_pk)
+            self.assertEqual(c_ls, 200)
+            ls_rows = json.loads(b_ls)["data"]["passkeys"]
+            self.assertEqual(len(ls_rows), 2)
+            self.assertTrue(all(r["last_used_at"] is not None for r in ls_rows))
+            self.assertNotIn("BEGIN PUBLIC KEY", b_ls.decode("utf-8"))
+
+            # 6) Delete requires current_password; deleting all keeps password + TOTP fallback intact
+            self.assertEqual(
+                self.request("/panel/api/passkeys/delete", {"id": ls_rows[0]["id"], "current_password": "wrong"}, **auth_pk)[0],
+                400,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/delete", {"id": "nonexistent-id", "current_password": "test-password-123"}, **auth_pk)[0],
+                404,
+            )
+            for row in ls_rows:
+                c_del, _, _ = self.request(
+                    "/panel/api/passkeys/delete",
+                    {"id": row["id"], "current_password": "test-password-123"},
+                    **auth_pk,
+                )
+                self.assertEqual(c_del, 200)
+            self.assertEqual(json.loads(self.request("/panel/api/passkeys/available")[2])["available"], False)
+
+            # Password + TOTP fallback still works cleanly
+            c_fb, _, _ = self.request(
+                "/panel/api/login",
+                {"username": "admin", "password": "test-password-123", "totp_code": recovery_codes[0]},
+            )
+            self.assertEqual(c_fb, 200)
+
+            # Audit log recorded register, login_success, delete
+            ev_names = [e["event"] for e in app.audit_log.query_events(self.root, limit=30, event_prefix="passkey")]
+            self.assertIn("passkey_register", ev_names)
+            self.assertIn("passkey_login_success", ev_names)
+            self.assertIn("passkey_delete", ev_names)
+
+    def test_passkey_adversarial_attacks_fail_closed_and_rate_limit(self):
+        auth1 = self.login()
+        auth2 = self.login()
+        with tempfile.TemporaryDirectory() as key_dir:
+            kd = Path(key_dir)
+            priv, cose = self._generate_openssl_keypair("ES256", kd, "adv")
+            cid = b"adv-cred-0001"
+
+            # 1) Registration attacks: missing UV (flags=0x41), trailing bytes without ED, cross-session hijack
+            def new_reg_opt(hdrs):
+                c, _, b = self.request(
+                    "/panel/api/passkeys/register/options",
+                    {"current_password": "test-password-123", "name": "AdvKey"},
+                    **hdrs,
+                )
+                self.assertEqual(c, 200, b)
+                return json.loads(b)["data"]
+
+            # Missing UV bit rejected
+            opt_no_uv = new_reg_opt(auth1)
+            att_no_uv = self._build_attestation_credential(
+                cred_id=cid, cose_key=cose, challenge=opt_no_uv["publicKey"]["challenge"],
+                rp_id="example.com", origin="https://example.com", flags=0x41,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": opt_no_uv["challenge_id"], "credential": att_no_uv}, **{**auth1, "X-Real-IP": "198.51.100.61"})[0],
+                400,
+            )
+
+            # Trailing bytes without ED flag rejected
+            opt_trail = new_reg_opt(auth1)
+            att_trail = self._build_attestation_credential(
+                cred_id=cid, cose_key=cose, challenge=opt_trail["publicKey"]["challenge"],
+                rp_id="example.com", origin="https://example.com", trailing_bytes=b"\x01\x02",
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": opt_trail["challenge_id"], "credential": att_trail}, **{**auth1, "X-Real-IP": "198.51.100.62"})[0],
+                400,
+            )
+
+            # Cross-session registration challenge hijack rejected & immediately consumed
+            opt_hijack = new_reg_opt(auth1)
+            att_hijack = self._build_attestation_credential(
+                cred_id=cid, cose_key=cose, challenge=opt_hijack["publicKey"]["challenge"],
+                rp_id="example.com", origin="https://example.com", sign_count=5,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": opt_hijack["challenge_id"], "credential": att_hijack}, **{**auth2, "X-Real-IP": "198.51.100.63"})[0],
+                400,
+            )
+            # Even original session cannot reuse consumed challenge
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": opt_hijack["challenge_id"], "credential": att_hijack}, **{**auth1, "X-Real-IP": "198.51.100.64"})[0],
+                400,
+            )
+
+            # Cross-purpose: register challenge used on login/verify rejected & consumed
+            opt_xpurp = new_reg_opt(auth1)
+            self.assertEqual(
+                self.request("/panel/api/passkeys/login/verify", {"challenge_id": opt_xpurp["challenge_id"], "credential": {}}, **{"X-Real-IP": "198.51.100.70"})[0],
+                401,
+            )
+            self.assertNotIn(opt_xpurp["challenge_id"], hosted.PASSKEY_REGISTER_CHALLENGES)
+
+            # Legitimate registration with sign_count=5
+            opt_ok = new_reg_opt(auth1)
+            att_ok = self._build_attestation_credential(
+                cred_id=cid, cose_key=cose, challenge=opt_ok["publicKey"]["challenge"],
+                rp_id="example.com", origin="https://example.com", sign_count=5,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": opt_ok["challenge_id"], "credential": att_ok}, **auth1)[0],
+                200,
+            )
+
+            # 2) Assertion attacks (distinct source IPs so rate limiter doesn't mask individual checks)
+            def new_login_opt(ip):
+                c, _, b = self.request("/panel/api/passkeys/login/options", {}, **{"X-Real-IP": ip})
+                self.assertEqual(c, 200, b)
+                return json.loads(b)["data"]
+
+            attack_cases = [
+                ("tamper_sig", dict(tamper_sig=True, sign_count=6)),
+                ("wrong_origin", dict(origin="https://evil.example", sign_count=6)),
+                ("cross_origin", dict(cross_origin=True, sign_count=6)),
+                ("wrong_rpid_hash", dict(auth_rp_id="other.example", sign_count=6)),
+                ("missing_uv", dict(flags=0x01, sign_count=6)),
+                ("sign_count_equal", dict(sign_count=5)),
+                ("sign_count_rollback", dict(sign_count=4)),
+            ]
+            for idx, (label, kwargs) in enumerate(attack_cases):
+                ip = f"198.51.100.{80 + idx}"
+                lo = new_login_opt(ip)
+                params = {
+                    "priv_pem": priv,
+                    "cred_id": cid,
+                    "challenge": lo["publicKey"]["challenge"],
+                    "rp_id": "example.com",
+                    "origin": "https://example.com",
+                }
+                params.update(kwargs)
+                asr = self._build_assertion_credential(**params)
+                c_atk, _, b_atk = self.request(
+                    "/panel/api/passkeys/login/verify",
+                    {"challenge_id": lo["challenge_id"], "credential": asr},
+                    **{"X-Real-IP": ip},
+                )
+                self.assertEqual(c_atk, 401, f"{label}: {b_atk}")
+
+            # 3) Challenge replay after successful login strictly rejected
+            lo_ok = new_login_opt("198.51.100.90")
+            asr_ok = self._build_assertion_credential(
+                priv_pem=priv, cred_id=cid, challenge=lo_ok["publicKey"]["challenge"],
+                rp_id="example.com", origin="https://example.com", sign_count=6,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/login/verify", {"challenge_id": lo_ok["challenge_id"], "credential": asr_ok}, **{"X-Real-IP": "198.51.100.90"})[0],
+                200,
+            )
+            # Replay same challenge_id -> 401
+            self.assertEqual(
+                self.request("/panel/api/passkeys/login/verify", {"challenge_id": lo_ok["challenge_id"], "credential": asr_ok}, **{"X-Real-IP": "198.51.100.90"})[0],
+                401,
+            )
+
+            # 4) Cross-purpose: login challenge submitted to register/verify rejected & consumed
+            lo_xp = new_login_opt("198.51.100.91")
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": lo_xp["challenge_id"], "credential": {}}, **{**auth1, "X-Real-IP": "198.51.100.92"})[0],
+                400,
+            )
+            self.assertNotIn(lo_xp["challenge_id"], hosted.PASSKEY_LOGIN_CHALLENGES)
+
+            # 5) Public passkey login IP rate limit: 5 failures -> 6th returns 429
+            rl_ip = "198.51.100.95"
+            for _ in range(5):
+                self.assertEqual(
+                    self.request("/panel/api/passkeys/login/verify", {"challenge_id": "invalid", "credential": {}}, **{"X-Real-IP": rl_ip})[0],
+                    401,
+                )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/login/verify", {"challenge_id": "invalid", "credential": {}}, **{"X-Real-IP": rl_ip})[0],
+                429,
+            )
+
+            # 6) Sensitive op password rate limit on register/options
+            sens_ip = "198.51.100.96"
+            for _ in range(5):
+                self.assertEqual(
+                    self.request("/panel/api/passkeys/register/options", {"current_password": "wrong"}, **{**auth1, "X-Real-IP": sens_ip})[0],
+                    400,
+                )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/options", {"current_password": "test-password-123"}, **{**auth1, "X-Real-IP": sens_ip})[0],
+                429,
+            )
+
+            # 7) Fail-Closed on corrupt / symlinked passkeys.json -> HTTP 503 on passkey APIs, password login still works!
+            pk_file = self.root / "passkeys.json"
+            pk_file.write_text("{CORRUPT_PASSKEYS", encoding="utf-8")
+            self.assertEqual(self.request("/panel/api/passkeys/available")[0], 503)
+            self.assertEqual(self.request("/panel/api/passkeys", **auth1)[0], 503)
+            self.assertEqual(self.request("/panel/api/passkeys/login/options", {}, **{"X-Real-IP": "198.51.100.97"})[0], 503)
+            # Password login fallback remains 200!
+            self.assertEqual(
+                self.request("/panel/api/login", {"username": "admin", "password": "test-password-123"}, **{"X-Real-IP": "198.51.100.98"})[0],
+                200,
+            )
+            pk_file.unlink()
+            outside = self.root / "outside-pk.json"
+            outside.write_text('{"schema": 1, "credentials": []}', encoding="utf-8")
+            pk_file.symlink_to(outside)
+            self.assertEqual(self.request("/panel/api/passkeys/available")[0], 503)
+            self.assertEqual(self.request("/panel/api/passkeys", **auth1)[0], 503)
+            pk_file.unlink()
+
+    def test_passkey_audit_remediation_p1_p2_guards(self):
+        """Regression tests for blind-review P1-1..P1-3 and P2-1..P2-4 security hardenings."""
+        import subprocess
+        import webauthn_auth
+
+        auth = self.login()
+        with tempfile.TemporaryDirectory() as key_dir:
+            kd = Path(key_dir)
+            priv, cose = self._generate_openssl_keypair("ES256", kd, "rem")
+            cid1 = b"rem-cred-0001"
+            cid2 = b"rem-cred-0002"
+
+            # Register first key so login/options is active
+            c_r0, _, b_r0 = self.request(
+                "/panel/api/passkeys/register/options",
+                {"current_password": "test-password-123", "name": "KeyOne"},
+                **{**auth, "X-Real-IP": "198.51.100.101"},
+            )
+            self.assertEqual(c_r0, 200, b_r0)
+            r0 = json.loads(b_r0)["data"]
+            att0 = self._build_attestation_credential(
+                cred_id=cid1, cose_key=cose, challenge=r0["publicKey"]["challenge"],
+                rp_id="example.com", origin="https://example.com", sign_count=1,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": r0["challenge_id"], "credential": att0}, **{**auth, "X-Real-IP": "198.51.100.101"})[0],
+                200,
+            )
+
+            # P1-1: Issuing >64 unauthenticated login challenges must NEVER evict an active register challenge
+            c_reg, _, b_reg = self.request(
+                "/panel/api/passkeys/register/options",
+                {"current_password": "test-password-123", "name": "KeyTwo"},
+                **{**auth, "X-Real-IP": "198.51.100.102"},
+            )
+            self.assertEqual(c_reg, 200, b_reg)
+            reg_data = json.loads(b_reg)["data"]
+            with hosted.AUTH_LOCK:
+                for i in range(70):
+                    hosted._issue_passkey_challenge_locked(
+                        purpose="login",
+                        rp_id="example.com",
+                        origin="https://example.com",
+                        now=hosted.time.time() + i * 0.001,
+                    )
+                self.assertEqual(len(hosted.PASSKEY_LOGIN_CHALLENGES), hosted.PASSKEY_LOGIN_CHALLENGE_MAX)
+                self.assertIn(reg_data["challenge_id"], hosted.PASSKEY_REGISTER_CHALLENGES)
+            att2 = self._build_attestation_credential(
+                cred_id=cid2, cose_key=cose, challenge=reg_data["publicKey"]["challenge"],
+                rp_id="example.com", origin="https://example.com", sign_count=1,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": reg_data["challenge_id"], "credential": att2}, **{**auth, "X-Real-IP": "198.51.100.102"})[0],
+                200,
+            )
+
+            # P1-2: Repeated invalid POST /panel/api/passkeys/register/verify triggers HTTP 429 rate limit
+            rv_rl_ip = "198.51.100.103"
+            for _ in range(5):
+                self.assertEqual(
+                    self.request("/panel/api/passkeys/register/verify", {"challenge_id": "bogus", "credential": {}}, **{**auth, "X-Real-IP": rv_rl_ip})[0],
+                    400,
+                )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/register/verify", {"challenge_id": "bogus", "credential": {}}, **{**auth, "X-Real-IP": rv_rl_ip})[0],
+                429,
+            )
+
+            # P2-3: Assertion authData checks (AT=1 rejected, ED=0 trailing rejected, ED=1 valid CBOR map accepted, ED=1 malformed rejected)
+            def run_assert_case(ip, flags, extra_bytes, sc):
+                c_lo, _, b_lo = self.request("/panel/api/passkeys/login/options", {}, **{"X-Real-IP": ip})
+                self.assertEqual(c_lo, 200, b_lo)
+                lo = json.loads(b_lo)["data"]
+                asr = self._build_assertion_credential(
+                    priv_pem=priv,
+                    cred_id=cid1,
+                    challenge=lo["publicKey"]["challenge"],
+                    rp_id="example.com",
+                    origin="https://example.com",
+                    flags=flags,
+                    sign_count=sc,
+                    extra_auth_data=extra_bytes,
+                )
+                return self.request("/panel/api/passkeys/login/verify", {"challenge_id": lo["challenge_id"], "credential": asr}, **{"X-Real-IP": ip})[0]
+
+            # AT flag (0x40) set on assertion -> rejected
+            self.assertEqual(run_assert_case("198.51.100.110", 0x45, b"", 2), 401)
+            # ED=0 with trailing bytes -> rejected
+            self.assertEqual(run_assert_case("198.51.100.111", 0x05, b"\x01\x02", 2), 401)
+            # ED=1 without extension payload -> rejected
+            self.assertEqual(run_assert_case("198.51.100.112", 0x85, b"", 2), 401)
+            # ED=1 with trailing bytes after CBOR map -> rejected
+            valid_ext = self._cbor_encode({"credProps": {"rk": True}})
+            self.assertEqual(run_assert_case("198.51.100.113", 0x85, valid_ext + b"\x00", 2), 401)
+            # ED=1 with valid CBOR extension map -> accepted
+            self.assertEqual(run_assert_case("198.51.100.114", 0x85, valid_ext, 2), 200)
+
+            # P2-4: verify_signature_openssl requires BOTH returncode == 0 AND b"Verified OK" in stdout
+            _, _, pem = webauthn_auth.cose_key_to_spki_pem(cose)
+            fake_empty_ok = subprocess.CompletedProcess(["openssl"], 0, stdout=b"", stderr=b"")
+            with patch.object(webauthn_auth.subprocess, "run", return_value=fake_empty_ok):
+                self.assertFalse(webauthn_auth.verify_signature_openssl(pem, b"msg", b"\x30\x06\x02\x01\x01\x02\x01\x01"))
+            fake_verified_ok = subprocess.CompletedProcess(["openssl"], 0, stdout=b"Verified OK\n", stderr=b"")
+            with patch.object(webauthn_auth.subprocess, "run", return_value=fake_verified_ok):
+                self.assertTrue(webauthn_auth.verify_signature_openssl(pem, b"msg", b"\x30\x06\x02\x01\x01\x02\x01\x01"))
+
+            # P2-2: Concurrent session revocation during off-lock scrypt check blocks register/options & delete with 401
+            orig_verify_pw = hosted.verify_password
+            auth_race1 = self.login()
+            before_reg_cnt = len(hosted.PASSKEY_REGISTER_CHALLENGES)
+
+            def verify_and_revoke_all(pw, rec):
+                ok = orig_verify_pw(pw, rec)
+                with hosted.AUTH_LOCK:
+                    hosted.SESSIONS.clear()
+                return ok
+
+            with patch.object(hosted, "verify_password", side_effect=verify_and_revoke_all):
+                c_ro_race, _, _ = self.request(
+                    "/panel/api/passkeys/register/options",
+                    {"current_password": "test-password-123", "name": "RaceKey"},
+                    **{**auth_race1, "X-Real-IP": "198.51.100.120"},
+                )
+            self.assertEqual(c_ro_race, 401)
+            self.assertEqual(len(hosted.PASSKEY_REGISTER_CHALLENGES), before_reg_cnt)
+
+            auth_race2 = self.login()
+            cid1_b64 = webauthn_auth.b64url_encode(cid1)
+            with patch.object(hosted, "verify_password", side_effect=verify_and_revoke_all):
+                c_del_race, _, _ = self.request(
+                    "/panel/api/passkeys/delete",
+                    {"id": cid1_b64, "current_password": "test-password-123"},
+                    **{**auth_race2, "X-Real-IP": "198.51.100.121"},
+                )
+            self.assertEqual(c_del_race, 401)
+            # Credential must NOT have been deleted
+            remaining_ids = [item["id"] for item in webauthn_auth.list_passkeys(self.root)]
+            self.assertIn(cid1_b64, remaining_ids)
 
 
 if __name__ == "__main__":

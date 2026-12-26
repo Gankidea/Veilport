@@ -131,7 +131,7 @@ class TestArchitectureGuardrails(unittest.TestCase):
             )
 
         # 1b) Layer 1 pure storage/config modules may only import Layer 0 (runtime_env)
-        for layer1_mod in ("panel_prefs", "measurements_store", "home_ui", "alert_config", "totp_auth", "audit_log"):
+        for layer1_mod in ("panel_prefs", "measurements_store", "home_ui", "alert_config", "totp_auth", "webauthn_auth", "audit_log", "session_store"):
             self.assertIn(layer1_mod, control_mods, f"缺少 Layer 1 模块: {layer1_mod}.py")
             used = _extract_imports(control_mods[layer1_mod], top_level_only=False) & set(control_mods)
             extra_l1 = used - {"runtime_env"}
@@ -208,8 +208,12 @@ class TestArchitectureGuardrails(unittest.TestCase):
 
         runtime_files = set(release_manifest.panel_runtime_files(CONTROL_DIR))
         self.assertNotIn("snapshot_prototype.py", runtime_files, "测试原型 snapshot_prototype.py 禁止进入生产发布清单")
-        for req_mod in ("panel_prefs.py", "measurements_store.py", "home_ui.py", "alert_config.py", "totp_auth.py", "audit_log.py"):
+        for req_mod in ("panel_prefs.py", "measurements_store.py", "home_ui.py", "alert_config.py", "totp_auth.py", "webauthn_auth.py", "audit_log.py", "session_store.py"):
             self.assertIn(req_mod, runtime_files, f"release_manifest 缺少核心运行时模块: {req_mod}")
+        self.assertNotIn("/var/lib/vps-web/sessions.json", release_manifest.WEB_DATA_FILES, "sessions.json 严禁进入整站备份清单")
+        import disaster_archive
+        self.assertNotIn("/var/lib/vps-web/sessions.json", disaster_archive.REMOTE_FILES, "sessions.json 严禁进入 disaster_archive.REMOTE_FILES")
+        self.assertNotIn("var/lib/vps-web/sessions.json", disaster_archive.OPTIONAL_WEB_DATA_MEMBERS, "sessions.json 严禁进入 OPTIONAL_WEB_DATA_MEMBERS")
         for req_data in (
             "/var/lib/vps-web/site.json",
             "/var/lib/vps-web/panel-prefs.json",
@@ -217,6 +221,7 @@ class TestArchitectureGuardrails(unittest.TestCase):
             "/var/lib/vps-web/home.custom.html",
             "/var/lib/vps-web/alert-config.json",
             "/var/lib/vps-web/totp.json",
+            "/var/lib/vps-web/passkeys.json",
             "/var/lib/vps-web/audit.log.jsonl",
         ):
             self.assertIn(req_data, release_manifest.WEB_DATA_FILES, f"release_manifest.WEB_DATA_FILES 缺少: {req_data}")
@@ -309,6 +314,8 @@ class TestArchitectureGuardrails(unittest.TestCase):
             "**/home-ui.json",
             "**/home.custom.html",
             "**/totp.json",
+            "**/passkeys.json",
+            "**/sessions.json",
             "**/audit.log.jsonl",
             "*passphrase*",
         ):
@@ -324,7 +331,7 @@ class TestArchitectureGuardrails(unittest.TestCase):
             self.assertFalse(rel.endswith("ed25519") or rel.endswith("ed25519.pub"), f"严禁跟踪 SSH 密钥: {rel}")
             self.assertNotIn(
                 Path(rel).name,
-                {"hosts.json", "admin.json", "site.json", "dnspod.json", "alert-config.json", "panel-prefs.json", "home-ui.json", "home.custom.html", "totp.json", "audit.log.jsonl"},
+                {"hosts.json", "admin.json", "site.json", "dnspod.json", "alert-config.json", "panel-prefs.json", "home-ui.json", "home.custom.html", "totp.json", "passkeys.json", "sessions.json", "audit.log.jsonl"},
                 f"严禁跟踪凭据清单: {rel}",
             )
 

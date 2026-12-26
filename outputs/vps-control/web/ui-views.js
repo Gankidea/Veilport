@@ -380,7 +380,7 @@ function renderHosts() {
           catch (error) { await loadHosts(selected).catch(() => {}); throw error; }
           hosts = res.hosts;
           pendingEnrollments = res.pending_enrollments || [];
-          if (op === 'resume_enrollment') { selected = pending.registered_id || hosts.at(-1)?.id || ''; current = null; }
+          if (op === 'resume_enrollment') { selected = pending.registered_id || hosts.at(-1)?.id || ''; saveSelectedHost(selected); resetUserFilters(); resetDiagHealthReport(); current = null; }
           renderHosts();
           if (op === 'resume_enrollment') {
             try { await refresh(); }
@@ -712,26 +712,87 @@ function renderPendingDeletion(uid, route, user) {
   $('users-list').append(row);
 }
 
+function syncUserFilterControls() {
+  const input = $('user-search-input');
+  if (input && input.value !== userSearchQuery) input.value = userSearchQuery;
+  const clearBtn = $('user-search-clear');
+  if (clearBtn) clearBtn.hidden = !userSearchQuery;
+  const group = $('user-status-filter');
+  if (group) {
+    group.dataset.value = userStatusFilter;
+    group.querySelectorAll('[data-user-status]').forEach((btn) => {
+      const active = btn.dataset.userStatus === userStatusFilter;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+}
+
+function resetUserFilters() {
+  userSearchQuery = '';
+  userStatusFilter = 'all';
+  syncUserFilterControls();
+}
+
 function renderUsers() {
   const node = configurationStatus()?.node;
   const users = node?.users || [];
   const totalCount = users.length;
   const enabledCount = users.filter(enabledConfiguration).length;
   $('users-badge').textContent = `${enabledCount}/${totalCount} 份已启用`;
+  syncUserFilterControls();
   $('users-list').replaceChildren();
   for (const [uid, route] of Object.entries(hosted && subscriptionSources ? subscriptionSources.routes : {})) {
     if (route.deleting) renderPendingDeletion(uid, route, users.find(u => u.id === uid));
   }
+  const activeUsers = users.filter(user => !pendingDeletion(user.id));
+  const countEl = $('users-filter-count');
   if (!users.length && !$('users-list').children.length) {
+    if (countEl) countEl.textContent = '显示 0 / 0 位用户';
     $('users-list').append(element('p', 'subtitle', hosted && !subscriptionSources
       ? '正在读取公网订阅分配…' : '部署节点后，在这里添加和分享配置。'));
     return;
   }
 
-  users.forEach(user => {
-    if (pendingDeletion(user.id)) return;
-    const {hostId, canReset, usage, history, note, quotaExceeded, enforcedSuspended, enforcedReason} = subscriptionUsage(user);
-    const isEnforcedSuspended = Boolean(enforcedSuspended ?? user.enforced_suspended);
+  const query = userSearchQuery.trim().toLowerCase();
+  const entries = activeUsers.map(user => {
+    const sub = subscriptionUsage(user);
+    const isEnforcedSuspended = Boolean(sub.enforcedSuspended ?? user.enforced_suspended);
+    const isOnline = Boolean(user.enabled && !isEnforcedSuspended && sub.usage?.online > 0);
+    const isDisabled = !user.enabled;
+    const isSuspended = Boolean(user.enabled && isEnforcedSuspended);
+    return {user, sub, isEnforcedSuspended, isOnline, isDisabled, isSuspended};
+  });
+  const filteredEntries = entries.filter(({user, isOnline, isDisabled, isSuspended}) => {
+    if (query) {
+      const nameHit = String(user.name || '').toLowerCase().includes(query);
+      const noteHit = String(user.note || '').toLowerCase().includes(query);
+      if (!nameHit && !noteHit) return false;
+    }
+    if (userStatusFilter === 'online') return isOnline;
+    if (userStatusFilter === 'disabled') return isDisabled;
+    if (userStatusFilter === 'suspended') return isSuspended;
+    return true;
+  });
+  if (countEl) {
+    countEl.textContent = `显示 ${filteredEntries.length} / ${activeUsers.length} 位用户`;
+  }
+  if (activeUsers.length > 0 && filteredEntries.length === 0) {
+    const emptyBox = element('div', 'users-filter-empty');
+    emptyBox.append(element('p', 'subtitle', '当前筛选条件下暂无匹配用户'));
+    const resetBtn = element('button', 'button secondary', '重置筛选');
+    resetBtn.id = 'users-filter-reset';
+    resetBtn.onclick = () => {
+      resetUserFilters();
+      renderUsers();
+    };
+    emptyBox.append(resetBtn);
+    $('users-list').append(emptyBox);
+    return;
+  }
+
+  filteredEntries.forEach(({user, sub, isEnforcedSuspended}) => {
+    const {hostId, canReset, usage, history, note, quotaExceeded, enforcedReason} = sub;
     const suspendReason = enforcedReason || user.enforced_reason || '';
     const totals = usage || history;
     const total = (totals?.uplink || 0) + (totals?.downlink || 0);
@@ -842,8 +903,20 @@ function renderUsers() {
 async function loadHosts(preferred) {
   const result = await api('/api/hosts', {});
   hosts = result.hosts; pendingEnrollments = result.pending_enrollments || [];
-  const requested = preferred || selected;
-  selected = hosts.some(h => h.id === requested) ? requested : hosts[0]?.id || '';
+  const prevSelected = selected;
+  const savedId = loadSavedSelectedHost();
+  const requested = preferred || selected || savedId;
+  const nextSelected = hosts.some(h => h.id === requested) ? requested : hosts[0]?.id || '';
+  selected = nextSelected;
+  if (nextSelected) {
+    if (savedId !== nextSelected) saveSelectedHost(nextSelected);
+  } else if (savedId) {
+    saveSelectedHost('');
+  }
+  if (prevSelected && prevSelected !== nextSelected) {
+    resetUserFilters();
+    resetDiagHealthReport();
+  }
   renderHosts();
 }
 
@@ -854,7 +927,7 @@ async function recoverEnrollmentCore() {
   if (!host) return;
   enrollmentResult = {id: host.id, firstSite: host.enrollment.role === 'first'};
   enrollStep = 'followup';
-  selected = host.id; current = null;
+  selected = host.id; saveSelectedHost(selected); resetUserFilters(); resetDiagHealthReport(); current = null;
   showHostPane('enroll');
   renderEnrollmentRole();
   showEnrollmentNext('status', '已恢复接入中的 ' + host.name + '，正在重新读取状态。');
@@ -1068,6 +1141,71 @@ function renderSpeed(history) {
   historyBox.append(table);
 }
 
+function resetDiagHealthReport() {
+  diagHealthEpoch++;
+  diagHealthRunning = false;
+  const btn = $('diag-health-check-btn');
+  if (btn) {
+    btn.textContent = '一键全面体检';
+    btn.disabled = !Boolean(current && current.installed);
+  }
+  const box = $('diag-health-report');
+  if (box) {
+    box.hidden = true;
+    box.replaceChildren();
+  }
+}
+
+function renderDiagHealthReport(report) {
+  const box = $('diag-health-report');
+  if (!box) return;
+  const levelMap = {
+    ok: {cls: 'pill ready', text: '正常'},
+    warn: {cls: 'pill warn', text: '关注'},
+    error: {cls: 'pill danger', text: '异常'},
+    neutral: {cls: 'pill neutral', text: '说明'},
+  };
+  const overallMap = {
+    ok: {cls: 'pill ready', text: '全部正常'},
+    warn: {cls: 'pill warn', text: '存在关注项'},
+    error: {cls: 'pill danger', text: '发现异常'},
+  };
+  const overallMeta = overallMap[report.overall] || overallMap.ok;
+
+  const head = element('div', 'diag-health-head');
+  const titleWrap = element('div', 'diag-health-title');
+  titleWrap.append(
+    element('strong', '', '全面体检报告'),
+    element('span', overallMeta.cls, overallMeta.text)
+  );
+  const counts = report.counts || {ok: 0, warn: 0, error: 0};
+  const checkedAtText = report.checkedAt || new Date().toLocaleTimeString('zh-CN', {hour12: false});
+  const metaText = `正常 ${counts.ok} · 关注 ${counts.warn} · 异常 ${counts.error} · 体检时间 ${checkedAtText}`;
+  head.append(titleWrap, element('span', 'diag-health-meta', metaText));
+
+  const grid = element('div', 'diag-health-grid');
+  (report.items || []).forEach((item) => {
+    const card = element('div', 'diag-health-item');
+    card.dataset.healthKey = item.key || '';
+    card.dataset.healthLevel = item.level || 'ok';
+    const top = element('div', 'diag-health-item-top');
+    const badge = levelMap[item.level] || levelMap.ok;
+    top.append(
+      element('strong', '', item.title || ''),
+      element('span', badge.cls, item.badgeText || badge.text)
+    );
+    card.append(
+      top,
+      element('p', 'diag-health-summary', item.summary || '—'),
+      element('small', 'diag-health-detail', item.detail || '')
+    );
+    grid.append(card);
+  });
+
+  box.replaceChildren(head, grid);
+  box.hidden = false;
+}
+
 function changeHost(id, openOverview = false) {
   if (!id || busy) {
     for (const selId of ['overview-host-select', 'settings-host-select']) {
@@ -1082,12 +1220,15 @@ function changeHost(id, openOverview = false) {
   }
   work('正在连接主机', async () => {
     selected = id;
+    saveSelectedHost(id);
     current = null;
+    resetUserFilters();
     onlineIpsRequest++;
     activeOnlineIpsTarget = null;
     if ($('online-ips-dialog')?.open) $('online-ips-dialog').close();
     if ($('overview-auto-status')) $('overview-auto-status').textContent = '';
     $('diag-output').hidden = true;
+    resetDiagHealthReport();
     if (typeof resetDiagLogState === 'function') {
       resetDiagLogState();
     } else if ($('diag-log-toolbar')) {

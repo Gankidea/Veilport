@@ -18,7 +18,7 @@
   ├─ 网站 / 应用域名 SNI ─> nginx TLS/HTTP2 (127.0.0.1:8443)
   │                         ├─ 主站 / 面板 ─> hosted.py (127.0.0.1:8080, 低权限 vps-web)
   │                         │    ├─ 可定制公开主页 (/)、登录 (/panel/login)、控制台 (/panel/)
-  │                         │    ├─ TOTP 2FA、活跃会话管理、500 条脱敏安全审计日志
+  │                         │    ├─ TOTP 2FA、可选 30 天记住本机（仅存令牌哈希）、活跃会话与审计日志
   │                         │    ├─ 4 格式固定订阅、三端分流定制与专属分享页 (/sub/<token>)
   │                         │    └─ 跨机状态聚合 (来源受限公钥 restrict,from=<网站IP>)
   │                         └─ 可选自托管应用 ─> 127.0.0.1:18000+ (Vaultwarden / ntfy / GoatCounter)
@@ -41,7 +41,7 @@ outputs/vps-monitor/probe.py + failover_lock.py
 
 | 运行边界 | 开放能力 | 安全红线与默认关闭项（Fail-Closed） |
 | --- | --- | --- |
-| **公网监看面** · [`hosted.py`](outputs/vps-control/hosted.py) | 公开主页、登录、TOTP 2FA、会话管理、审计日志、多机用量与跨机订阅分发 | 低权限 `vps-web` 进程；scrypt 密码校验、`__Host-` 会话 Cookie、CSRF 与限速；禁用 `/api/dnspod`、`/api/terminal/*` 及公网新机凭据写入；浏览器内整站灾备 `export`/`restore` 与公网实时告警外发默认 **Fail-Closed 关闭** |
+| **公网监看面** · [`hosted.py`](outputs/vps-control/hosted.py) | 公开主页、登录（含可选 30 天记住本机）、TOTP 2FA、会话管理、审计日志、一键全面体检、多机用量与跨机订阅分发 | 低权限 `vps-web` 进程；scrypt 密码校验、`__Host-` 会话 Cookie、SHA-256 哈希持久化（排除出整站备份）、CSRF 与限速；禁用 `/api/dnspod`、`/api/terminal/*` 及公网新机凭据写入；浏览器内整站灾备 `export`/`restore` 与公网实时告警外发默认 **Fail-Closed 关闭** |
 | **本机控制面** · [`app.py`](outputs/vps-control/app.py) | 主机接入、PTY 终端、受限授权与撤钥、整站加密离机备份、迁移切流与退役 | 仅监听 `127.0.0.1` 随机端口并校验会话令牌；逐机独立 Ed25519 私钥，首次信任后固定指纹，指纹变化即中止 |
 | **本机凭据边界** · `outputs/vps-control/.local/` | 保存私钥原件、主机指纹、`site.json`、可选 DNSPod 凭据、加密归档与口令 | `.gitignore` 白名单与敏感模式双重屏蔽；私钥原件与口令永不上传远端 VPS，也不进入源码发布包 |
 
@@ -205,7 +205,7 @@ python3 -B work/deploy_docker_apps.py \
 Veilport 在可维护性、零依赖可移植性与攻击面之间做了三处核心工程取舍，并由自动化架构守卫持续约束（完整规范见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）：
 
 1. **双态最小权限隔离与 Fail-Closed 凭据边界**
-   - **设计**：拒绝把 SSH 私钥原件、DNS API 凭据或高危主机接入放进公网面板，改由本机回环 [`app.py`](outputs/vps-control/app.py) 独占高危操作，公网 [`hosted.py`](outputs/vps-control/hosted.py) 仅以低权限运行监看与分发，跨机管理采用 `restrict,from=<网站IP>` 受限公钥；公网灾备 `export`/`restore` 与公网告警外发默认关闭，[`totp_auth.py`](outputs/vps-control/totp_auth.py) 在配置损坏时严格返回 HTTP 503 拒绝降级。
+   - **设计**：拒绝把 SSH 私钥原件、DNS API 凭据或高危主机接入放进公网面板，改由本机回环 [`app.py`](outputs/vps-control/app.py) 独占高危操作，公网 [`hosted.py`](outputs/vps-control/hosted.py) 仅以低权限运行监看与分发，跨机管理采用 `restrict,from=<网站IP>` 受限公钥；公网灾备 `export`/`restore` 与公网告警外发默认关闭，[`totp_auth.py`](outputs/vps-control/totp_auth.py) 与 [`webauthn_auth.py`](outputs/vps-control/webauthn_auth.py) 在配置损坏时严格返回 HTTP 503 拒绝降级。
    - **验证**：[`test_architecture_guard.py`](outputs/vps-control/test_architecture_guard.py) · [`test_hosted.py`](outputs/vps-control/test_hosted.py) · [`test_retirement.py`](outputs/vps-control/test_retirement.py)
 2. **零依赖单文件 `stdin` 执行器 + Xray gRPC 零断流热增删与代际栅栏缓存**
    - **设计**：远端执行器 [`remote.py`](outputs/vps-control/remote.py) 保持纯标准库单文件并通过固定指纹 OpenSSH `stdin` 投递，目标 VPS 无需预装 Agent；用户变更经 Xray gRPC `HandlerService` 零断流生效并自动采集尾量，失败即回退重启；短 TTL 缓存使用 [`runtime_env.py`](outputs/vps-control/runtime_env.py) 的代际栅栏（generation fencing）防并发回填脏数据。
@@ -233,7 +233,7 @@ python3 -B work/run_checks.py --with-browser --require-cores --json
 
 ### 运行边界与默认关闭项
 
-- **默认关闭（Fail-Closed）**：公网面板浏览器内整站灾备 `export`/`restore` 接口默认关闭；公网 `ntfy` 实时告警外发需在部署私有 `ntfy` 后显式启用 `VPS_CONTROL_ALLOW_LIVE_ALERTS`；`totp.json` 损坏时返回 HTTP 503 拒绝降级登录。
+- **默认关闭（Fail-Closed）**：公网面板浏览器内整站灾备 `export`/`restore` 接口默认关闭；公网 `ntfy` 实时告警外发需在部署私有 `ntfy` 后显式启用 `VPS_CONTROL_ALLOW_LIVE_ALERTS`；`totp.json` 与 `passkeys.json` 损坏时均返回 HTTP 503 拒绝降级放行（`passkeys.json` 异常时仍保留密码 + TOTP 登录兜底）。
 - **需在维护窗口独立验证项**：真实公网与运营商 IPv6 路径、生产 DNS 权威切流、远端 `certbot` 实际续签以及空白主机的 OS 级全栈持久化恢复。
 
 ---

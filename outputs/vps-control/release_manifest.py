@@ -29,6 +29,7 @@ WEB_DATA_FILES = (
     "/var/lib/vps-web/home.custom.html",
     "/var/lib/vps-web/alert-config.json",
     "/var/lib/vps-web/totp.json",
+    "/var/lib/vps-web/passkeys.json",
     "/var/lib/vps-web/audit.log.jsonl",
 )
 

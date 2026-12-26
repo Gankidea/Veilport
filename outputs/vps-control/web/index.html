@@ -190,10 +190,12 @@
           <span class="pill neutral" id="uptime-pill">运行时间 —</span>
         </div>
         <div class="diag-actions">
+          <button type="button" class="button primary" id="diag-health-check-btn">一键全面体检</button>
           <button type="button" class="button secondary" id="check-tls">检查 TLS 伪装域名</button>
           <button type="button" class="button secondary" id="view-logs">查看脱敏运行日志</button>
           <button type="button" class="text-button danger" id="restart-service">重启代理服务</button>
         </div>
+        <div id="diag-health-report" class="diag-health-report" hidden aria-live="polite"></div>
         <div id="diag-log-toolbar" class="diag-log-toolbar" hidden>
           <div class="diag-log-row">
             <div class="seg-control">
@@ -241,6 +243,22 @@
           <small id="subscription-source-summary" role="status"></small>
         </div>
         <p id="configuration-source" class="subtitle" role="status" hidden></p>
+        <div id="users-filter-toolbar" class="users-filter-toolbar">
+          <div class="users-search-wrap">
+            <label class="sr-only" for="user-search-input">搜索用户名称或备注</label>
+            <input id="user-search-input" type="search" maxlength="64" placeholder="搜索用户名称或备注" autocomplete="off" spellcheck="false">
+            <button type="button" class="users-search-clear" id="user-search-clear" aria-label="清空搜索" hidden>×</button>
+          </div>
+          <div class="users-filter-controls">
+            <div class="seg-group" id="user-status-filter" role="group" aria-label="按用户状态筛选" data-value="all">
+              <button type="button" class="seg-btn active" data-user-status="all" aria-pressed="true">全部</button>
+              <button type="button" class="seg-btn" data-user-status="online" aria-pressed="false">在线</button>
+              <button type="button" class="seg-btn" data-user-status="disabled" aria-pressed="false">已停用</button>
+              <button type="button" class="seg-btn" data-user-status="suspended" aria-pressed="false">已熔断</button>
+            </div>
+            <span id="users-filter-count" class="users-filter-count" role="status">显示 0 / 0 位用户</span>
+          </div>
+        </div>
         <div id="users-list" class="users-list"></div>
         <form id="user-form" class="user-add-form">
           <label>配置名称<input name="name" placeholder="例如：主力手机 / 平板设备" required maxlength="40" autocomplete="off"></label>
@@ -1071,6 +1089,31 @@
           </form>
         </article>
 
+        <article class="panel prefs-panel hosted-only" id="passkeys-security-card">
+          <div class="section-heading">
+            <div>
+              <h2>通行密钥（Passkey / Touch ID / Face ID）</h2>
+              <p id="passkeys-meta-text">使用本机生物识别（Touch ID / Face ID / Windows Hello）或安全密钥免密登录控制台，并保留管理员密码与双重验证作为兜底。</p>
+            </div>
+            <span class="pill neutral" id="passkeys-count-pill">未添加</span>
+          </div>
+
+          <p id="passkeys-env-hint" class="notice" role="status" hidden></p>
+
+          <div id="passkeys-list" class="security-list" aria-live="polite"></div>
+
+          <form id="passkey-add-form" class="prefs-stack-form passkey-add-form">
+            <div class="form-grid">
+              <label>设备名称<input name="name" type="text" maxlength="40" placeholder="例如 MacBook Touch ID" autocomplete="off"></label>
+              <label>当前管理员密码<input name="current_password" type="password" autocomplete="current-password" maxlength="256" required placeholder="输入当前密码以授权添加"></label>
+            </div>
+            <div class="form-footer">
+              <p>最多可添加 10 个通行密钥，仅保存公钥元数据（纳入整站加密离机备份），不存储私钥。</p>
+              <button type="submit" class="button secondary" id="passkey-add-btn">添加通行密钥</button>
+            </div>
+          </form>
+        </article>
+
         <article class="panel prefs-panel hosted-only" id="sessions-card">
           <div class="section-heading">
             <div>
@@ -1099,6 +1142,7 @@
                 <option value="">全部事件</option>
                 <option value="login">登录与认证</option>
                 <option value="totp">双重验证</option>
+                <option value="passkey">通行密钥</option>
                 <option value="session">会话管理</option>
                 <option value="password">密码变更</option>
                 <option value="user">配置变更</option>
