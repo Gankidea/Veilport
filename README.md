@@ -36,11 +36,11 @@ flowchart TB
   end
 ```
 
-| 运行面 | 核心入口 | 负责内容 | 安全与权限红线 |
-| --- | --- | --- | --- |
-| **公网监看与分发面** | [`hosted.py`](outputs/vps-control/hosted.py) | 公开主页、Passkey/WebAuthn 与 TOTP 2FA 登录、30 天记住本机、用户检索筛选、一键 5 维体检、四格式固定订阅与跨机聚合 | 低权限 `vps-web` 运行；跨机仅用 `restrict,from=<网站IP>` 受限公钥；禁用 `/api/dnspod`、`/api/terminal/*` 与新机凭据写入；在线整站灾备 `export`/`restore` 与公网告警外发默认 **Fail-Closed 关闭** |
-| **本机高危控制面** | [`app.py`](outputs/vps-control/app.py) | 主机接入与内嵌 PTY 终端、受限授权与撤钥、整站认证加密离机备份、隔离恢复演练、切流与安全退役 | 仅监听 `127.0.0.1` 随机端口并校验一次性会话令牌；逐机独立 Ed25519 私钥，首次信任后固定指纹，变更即中止 |
-| **独立站外监测面** | [`probe.py`](outputs/vps-monitor/probe.py) | DNS / HTTPS / SSH / 可选 IPv6 与 REALITY 隧道四路只读探测 + 防脑裂租约锁 | 纯只读报告，不自动重启服务或修改 DNS |
+| 运行面与入口 | 负责内容 | 安全与权限红线 |
+| --- | --- | --- |
+| **公网监看与分发面**<br>[`hosted.py`](outputs/vps-control/hosted.py) | 公开主页、Passkey/WebAuthn 与 TOTP 2FA 登录、30 天记住本机、用户检索筛选、一键 5 维体检、四格式订阅与跨机聚合 | 低权限 `vps-web` 运行；跨机仅用 `restrict,from=<网站IP>` 受限公钥；禁用 `/api/dnspod`、`/api/terminal/*` 与新机写入；在线灾备 `export`/`restore` 与公网告警默认 **Fail-Closed 关闭** |
+| **本机高危控制面**<br>[`app.py`](outputs/vps-control/app.py) | 主机接入与内嵌 PTY 终端、受限授权与撤钥、整站认证加密离机备份、隔离恢复演练、切流与安全退役 | 仅监听 `127.0.0.1` 随机端口并校验一次性会话令牌；逐机独立 Ed25519 私钥，首次信任后固定指纹，变更即中止 |
+| **独立站外监测面**<br>[`probe.py`](outputs/vps-monitor/probe.py) | DNS / HTTPS / SSH / 可选 IPv6 与 REALITY 隧道四路只读探测 + 防脑裂租约锁 | 纯只读报告，不自动重启服务或修改 DNS |
 
 ---
 
@@ -178,13 +178,13 @@ Veilport 的四层单向依赖架构与安全契约由自动化守卫 [`test_arc
 
 ### 关键持久化文件安全对照
 
-| 数据路径 | 权限与存储内容 | 是否纳入整站加密备份 | 异常或损坏处理策略 |
-| --- | --- | --- | --- |
-| `/var/lib/vps-web/passkeys.json` | `0600` · 仅存通行密钥公钥（SPKI PEM）、`rp_id`、`sign_count` 与设备名称 | **纳入**（换机恢复同域名后可直接复用） | **Fail-Closed**：返回 HTTP 503 拒绝通行密钥登录，保留密码 + TOTP 兜底 |
-| `/var/lib/vps-web/sessions.json` | `0600` · 仅存「记住本机」Cookie 的 SHA-256 哈希与元信息（30 天上限、最多 8 条） | **严格排除**（防止跨机恢复继承旧设备登录态） | **Fail-Safe**：损坏、超限或符号链接均安全回退为空会话并要求重新登录 |
-| `/var/lib/vps-web/totp.json` | `0600` · TOTP 密钥与 scrypt 哈希恢复码 | **纳入** | **Fail-Closed**：返回 HTTP 503，绝不降级为纯密码放行 |
-| `/var/lib/vps-web/home.custom.html` | `0600`、`≤ 512 KB` · 可选外置自定义静态主页，覆盖开源默认落地页 | **纳入**（面板升级零覆盖，灾备自动携带） | 不存在、超限或为符号链接时自动回退开源默认主页 |
-| `outputs/vps-control/.local/` | `0700`/`0600` · 逐机 Ed25519 私钥原件、固定指纹、`site.json`、加密口令与可选 DNSPod 凭据 | 仅存管理电脑本机（四段式 `.gitignore` 硬屏蔽） | 永不上传远端 VPS，不进入源码发布包 |
+| 持久化数据路径 | 内容、权限与整站备份策略 | 异常或损坏处理策略 |
+| --- | --- | --- |
+| `/var/lib/vps-web/passkeys.json` | `0600` · 仅存公钥 SPKI PEM、`rp_id`、`sign_count` 与设备名；**纳入**整站加密备份，换机同域名可复用 | **Fail-Closed**：返回 HTTP 503 拒绝通行密钥登录，保留密码 + TOTP 兜底 |
+| `/var/lib/vps-web/sessions.json` | `0600` · 仅存「记住本机」Cookie 的 SHA-256 哈希（30 天上限、最多 8 条）；**严格排除**出整站加密备份 | **Fail-Safe**：损坏、超限或符号链接均回退为空会话并要求重新登录 |
+| `/var/lib/vps-web/totp.json` | `0600` · TOTP 密钥与 scrypt 哈希恢复码；**纳入**整站加密备份 | **Fail-Closed**：返回 HTTP 503，绝不降级为纯密码放行 |
+| `/var/lib/vps-web/home.custom.html` | `0600`、`≤ 512 KB` · 外置自定义静态主页，升级零覆盖并**纳入**整站加密备份 | 不存在、超限或为符号链接时自动回退开源默认主页 |
+| `outputs/vps-control/.local/` | `0700`/`0600` · 逐机 Ed25519 私钥原件、指纹、`site.json`、加密口令与可选 DNSPod 凭据；仅留管理电脑 | 四段式 `.gitignore` 硬屏蔽，永不上传远端 VPS，不进入源码发布包 |
 
 <details>
 <summary><strong>服务端路径兼容约定与默认关闭项（展开查看）</strong></summary>
