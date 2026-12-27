@@ -492,7 +492,9 @@ def prepare_host(ctx, raw):
 
 
 SSH_MUX_PERSIST_SECONDS = 60
-SSH_MUX_MAX_PATH_BYTES = 96
+# macOS sun_path is 104 bytes (103 usable + NUL) and OpenSSH appends a 17-byte
+# random suffix (".XXXXXXXXXXXXXXXX") during atomic ControlMaster bind -> <= 86.
+SSH_MUX_MAX_PATH_BYTES = 80
 _SSH_MUX_LOCK = threading.Lock()
 _SSH_MUX_INFLIGHT: dict[str, int] = {}
 

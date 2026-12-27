@@ -2976,9 +2976,19 @@ class Phase1ChassisTests(unittest.TestCase):
         with patch.dict(os.environ, {"VPS_CONTROL_SSH_MUX": "1"}):
             sock = host_store.ssh_mux_socket_path(host, data_dir=self.root)
             self.assertIsNotNone(sock)
-            self.assertLess(len(str(sock).encode("utf-8")), 96)
+            self.assertLess(len(str(sock).encode("utf-8")), host_store.SSH_MUX_MAX_PATH_BYTES)
+            self.assertLessEqual(len(str(sock).encode("utf-8")) + 17, 103)
             self.assertEqual(sock.parent.stat().st_mode & 0o777, 0o700)
             self.assertFalse(sock.parent.is_symlink())
+
+            # macOS long TMPDIR (/var/folders/.../T) must fall back to short /tmp/vcm-<uid>
+            # so sock path + OpenSSH 17-byte atomic suffix stays well under 104-byte sun_path limit.
+            with patch.object(host_store.tempfile, "gettempdir", return_value="/var/folders/ab/0123456789abcdef0123456789abcd/T"):
+                sock_macos = host_store.ssh_mux_socket_path(host, data_dir=self.root)
+                self.assertIsNotNone(sock_macos)
+                self.assertEqual(sock_macos.parent, Path("/tmp") / f"vcm-{os.getuid()}")
+                self.assertLess(len(str(sock_macos).encode("utf-8")), host_store.SSH_MUX_MAX_PATH_BYTES)
+                self.assertLessEqual(len(str(sock_macos).encode("utf-8")) + 17, 103)
 
             # P1-5: Different data_dir or replaced identity file produces isolated ControlPath
             sock_other_data = host_store.ssh_mux_socket_path(host, data_dir=self.root / "other-data")
