@@ -234,4 +234,5 @@ python3 -B work/run_checks.py --with-browser --require-cores --json
 - [outputs/vps-control/README.md](outputs/vps-control/README.md)：控制台模块结构、本地启动参数与测试入口
 - [outputs/使用说明.md](outputs/使用说明.md)：日常节点配置、订阅分发、Passkey/2FA、备份与退役操作手册
 - [outputs/外部监测与自动恢复方案.md](outputs/外部监测与自动恢复方案.md)：站外四路探测与防脑裂租约锁指南
+- [CHANGELOG.md](CHANGELOG.md)：版本演进、功能新增与缺陷修复变更记录
 - 开源许可：[MIT License](LICENSE)；第三方组件与数据来源声明见 [THIRD_PARTY_NOTICES.md](outputs/vps-control/THIRD_PARTY_NOTICES.md)。
