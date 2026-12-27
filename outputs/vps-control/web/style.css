@@ -3692,6 +3692,19 @@ textarea {
   margin: 0;
 }
 
+.diag-health-options {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.diag-health-opt-label {
+  min-height: 32px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  font-weight: 450;
+}
 .diag-health-report {
   margin-top: 14px;
   padding: 16px;

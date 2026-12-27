@@ -2094,6 +2094,7 @@ def run_multi_host_usage_math(cdp, downloads):
             {"id": "site_b", "name": "美国洛杉矶 100 Mbps", "host": "192.0.2.19", "port": 22, "user": "root", "host_key_alias": "dg"},
         ]
         xray_check_latest_calls = []
+        xray_check_error_once = [None]
         fail_tls_once = [False]
         delay_tls_once = [0.0]
         status_cert_override = [None]
@@ -2181,15 +2182,19 @@ def run_multi_host_usage_math(cdp, downloads):
                 bak_v = target_node.get("_backup_version") or "v25.12.1"
                 check_latest = bool(req.get("check_latest"))
                 xray_check_latest_calls.append(check_latest)
+                err_msg = ""
+                if check_latest and xray_check_error_once[0]:
+                    err_msg = xray_check_error_once[0]
+                    xray_check_error_once[0] = None
                 return {
                     "current_version": cur_v,
                     "arch": "x86_64",
                     "has_backup": bool(bak_v),
                     "backup_version": bak_v,
-                    "latest_version": "v26.2.0" if check_latest else "",
-                    "latest_published_at": "2026-06-01T12:00:00Z" if check_latest else "",
-                    "update_available": bool(check_latest and cur_v != "v26.2.0"),
-                    "check_error": "",
+                    "latest_version": "" if (not check_latest or err_msg) else "v26.2.0",
+                    "latest_published_at": "" if (not check_latest or err_msg) else "2026-06-01T12:00:00Z",
+                    "update_available": bool(check_latest and not err_msg and cur_v != "v26.2.0"),
+                    "check_error": err_msg,
                 }
             if action == "upgrade_xray":
                 target_node = site_a_node if hid == "site_a" else site_b_node
@@ -3802,8 +3807,9 @@ def run_multi_host_usage_math(cdp, downloads):
                     cdp.eval("changeHost('site_a', false);")
                     wait_until(cdp, "!busy && selected === 'site_a' && (configurationStatus()?.node?.users || []).length === 2", "restored site_a users")
 
-                # 4) Diagnostic one-click comprehensive health check (5 dimensions, check_latest=false, partial failure tolerance, host switch clear)
+                # 4) Diagnostic one-click comprehensive health check (5 dimensions, default check_latest=false + opt-in check_latest=true, partial failure tolerance, host switch clear)
                 cdp.eval("view('overview');")
+                assert cdp.eval("document.getElementById('diag-health-check-latest')?.checked === false"), "diag-health-check-latest must default to unchecked"
                 xray_check_latest_calls.clear()
                 cdp.eval("document.getElementById('diag-health-check-btn').click();")
                 wait_until(
@@ -3811,7 +3817,7 @@ def run_multi_host_usage_math(cdp, downloads):
                     "!document.getElementById('diag-health-report').hidden && document.querySelectorAll('#diag-health-report .diag-health-item').length === 5 && !document.getElementById('diag-health-check-btn').disabled",
                     "diag health check 5 dimensions rendered",
                 )
-                assert xray_check_latest_calls == [False], f"health check must call xray_version_info with check_latest=False: {xray_check_latest_calls}"
+                assert xray_check_latest_calls == [False], f"health check must default to check_latest=False: {xray_check_latest_calls}"
                 hc_ok = cdp.eval("""({
                     keys: [...document.querySelectorAll('#diag-health-report .diag-health-item')].map(el => el.dataset.healthKey),
                     headText: document.querySelector('#diag-health-report .diag-health-head').innerText,
@@ -3821,12 +3827,69 @@ def run_multi_host_usage_math(cdp, downloads):
                 assert "全面体检报告" in hc_ok["headText"] and "全部正常" in hc_ok["headText"], hc_ok
                 assert hc_ok["logToolbarHidden"] is True, hc_ok
                 check_theme_contrast(cdp, [
+                    [".diag-health-opt-label", 4.5],
                     ["#diag-health-report .diag-health-title strong", 4.5],
                     ["#diag-health-report .diag-health-meta", 4.5],
                     ["#diag-health-report .diag-health-summary", 4.5],
                     ["#diag-health-report .diag-health-detail", 4.5],
                     ["#diag-health-report .pill", 4.5],
                 ], "stage1-diag-health-report")
+
+                # Opt-in check_latest=True: detects available update (warn), up-to-date (ok), and network error (warn)
+                orig_site_a_ver = site_a_node.get("version")
+                try:
+                    site_a_node["version"] = "v26.1.1"
+                    xray_check_latest_calls.clear()
+                    cdp.eval("document.getElementById('diag-health-check-latest').checked = true; document.getElementById('diag-health-check-btn').click();")
+                    wait_until(
+                        cdp,
+                        "!document.getElementById('diag-health-check-btn').disabled && document.querySelector('#diag-health-report [data-health-key=\"xray\"]')?.dataset.healthLevel === 'warn'",
+                        "diag health opt-in update available rendered",
+                    )
+                    assert xray_check_latest_calls == [True], f"opt-in check_latest must pass True: {xray_check_latest_calls}"
+                    hc_upd = cdp.eval("""({
+                        head: document.querySelector('#diag-health-report .diag-health-head').innerText,
+                        summary: document.querySelector('#diag-health-report [data-health-key="xray"] .diag-health-summary').textContent,
+                        detail: document.querySelector('#diag-health-report [data-health-key="xray"] .diag-health-detail').textContent,
+                    })""")
+                    assert "存在关注项" in hc_upd["head"] and "可升级 v26.2.0" in hc_upd["summary"] and "节点与 SNI" in hc_upd["detail"], hc_upd
+
+                    # Already on latest version stays ok
+                    site_a_node["version"] = "v26.2.0"
+                    xray_check_latest_calls.clear()
+                    cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                    wait_until(
+                        cdp,
+                        "!document.getElementById('diag-health-check-btn').disabled && document.querySelector('#diag-health-report [data-health-key=\"xray\"]')?.dataset.healthLevel === 'ok'",
+                        "diag health opt-in already latest rendered",
+                    )
+                    assert xray_check_latest_calls == [True], xray_check_latest_calls
+                    hc_cur = cdp.eval("""({
+                        summary: document.querySelector('#diag-health-report [data-health-key="xray"] .diag-health-summary').textContent,
+                        detail: document.querySelector('#diag-health-report [data-health-key="xray"] .diag-health-detail').textContent,
+                    })""")
+                    assert "已是最新" in hc_cur["summary"] and "v26.2.0" in hc_cur["detail"], hc_cur
+
+                    # Network error on latest check escalates xray item to warn without failing other 4 items
+                    xray_check_error_once[0] = "无法查询最新版本：GitHub API 限流"
+                    xray_check_latest_calls.clear()
+                    cdp.eval("document.getElementById('diag-health-check-btn').click();")
+                    wait_until(
+                        cdp,
+                        "!document.getElementById('diag-health-check-btn').disabled && document.querySelector('#diag-health-report [data-health-key=\"xray\"]')?.dataset.healthLevel === 'warn'",
+                        "diag health opt-in check error rendered",
+                    )
+                    assert xray_check_latest_calls == [True], xray_check_latest_calls
+                    hc_xerr = cdp.eval("""({
+                        summary: document.querySelector('#diag-health-report [data-health-key="xray"] .diag-health-summary').textContent,
+                        detail: document.querySelector('#diag-health-report [data-health-key="xray"] .diag-health-detail').textContent,
+                        svcLevel: document.querySelector('#diag-health-report [data-health-key="services"]').dataset.healthLevel,
+                    })""")
+                    assert "最新版检查失败" in hc_xerr["summary"] and "GitHub API 限流" in hc_xerr["detail"] and hc_xerr["svcLevel"] == "ok", hc_xerr
+                finally:
+                    site_a_node["version"] = orig_site_a_ver
+                    xray_check_error_once[0] = None
+                    cdp.eval("document.getElementById('diag-health-check-latest').checked = false;")
 
                 # Partial failure tolerance: TLS fails while other 4 items still render cleanly
                 fail_tls_once[0] = True

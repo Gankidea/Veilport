@@ -187,7 +187,8 @@ function sanitizeDiagReason(err, fallback = '检查未完成，请稍后重试')
   return raw ? raw.slice(0, 120) : fallback;
 }
 
-function buildDiagHealthReport(statusRes, tlsRes, xrayRes) {
+function buildDiagHealthReport(statusRes, tlsRes, xrayRes, opts = {}) {
+  const checkLatest = Boolean(opts && opts.checkLatest);
   const items = [];
   const st = statusRes.status === 'fulfilled' ? statusRes.value : null;
   const stErr = statusRes.status === 'rejected' ? sanitizeDiagReason(statusRes.reason, '无法读取主机运行状态') : '';
@@ -357,33 +358,49 @@ function buildDiagHealthReport(statusRes, tlsRes, xrayRes) {
     const curVer = xinfo.current_version || st?.node?.version || '';
     const hasBackup = Boolean(xinfo.has_backup);
     const bakVer = xinfo.backup_version || '';
-    if (!curVer) {
-      items.push({
-        key: 'xray',
-        title: 'Xray 内核与回滚保护',
-        level: 'warn',
-        summary: '内核版本未知',
-        detail: hasBackup
+    const latestVer = String(xinfo.latest_version || '').trim();
+    const updateAvailable = Boolean(xinfo.update_available);
+    const checkError = String(xinfo.check_error || '').trim();
+    let xLevel = !curVer || !hasBackup ? 'warn' : 'ok';
+    let xSummary = !curVer
+      ? '内核版本未知'
+      : (hasBackup ? `${curVer} · 已具备回滚备份` : `${curVer} · 暂无回滚备份`);
+    let xDetail = !curVer
+      ? (hasBackup
           ? `检测到回滚备份 ${bakVer || '.prev'}，但未能识别当前运行版本。`
-          : '未能识别当前 Xray 版本，且未检测到 .prev 回滚备份。',
-      });
-    } else if (hasBackup) {
-      items.push({
-        key: 'xray',
-        title: 'Xray 内核与回滚保护',
-        level: 'ok',
-        summary: `${curVer} · 已具备回滚备份`,
-        detail: `已检测到旧内核回滚文件 ${bakVer || '(.prev)'}，升级异常时可随时一键回滚。`,
-      });
-    } else {
-      items.push({
-        key: 'xray',
-        title: 'Xray 内核与回滚保护',
-        level: 'warn',
-        summary: `${curVer} · 暂无回滚备份`,
-        detail: '当前未检测到 .prev 回滚备份文件，执行在线安全升级后将自动留存上一版本。',
-      });
+          : '未能识别当前 Xray 版本，且未检测到 .prev 回滚备份。')
+      : (hasBackup
+          ? `已检测到旧内核回滚文件 ${bakVer || '(.prev)'}，升级异常时可随时一键回滚。`
+          : '当前未检测到 .prev 回滚备份文件，执行在线安全升级后将自动留存上一版本。');
+    if (checkLatest) {
+      if (checkError) {
+        if (xLevel === 'ok') xLevel = 'warn';
+        xSummary = `${xSummary} · 最新版检查失败`;
+        xDetail = `${xDetail} 联网检查最新版本失败：${sanitizeDiagReason(checkError, '无法访问 GitHub Releases')}。`;
+      } else if (latestVer && updateAvailable) {
+        if (xLevel === 'ok') xLevel = 'warn';
+        xSummary = curVer
+          ? `${curVer} → 可升级 ${latestVer}${hasBackup ? ' · 有回滚备份' : ' · 暂无回滚备份'}`
+          : `内核版本未知 · 最新 ${latestVer}`;
+        xDetail = `${xDetail} 检测到新版本 ${latestVer}，可前往「设置 → 节点与 SNI」执行在线安全升级。`;
+      } else if (latestVer) {
+        xSummary = curVer
+          ? `${curVer}（已是最新）· ${hasBackup ? '已具备回滚备份' : '暂无回滚备份'}`
+          : `内核版本未知 · 最新 ${latestVer}`;
+        xDetail = `${xDetail} 联网核对 GitHub 最新版本为 ${latestVer}，当前已是最新。`;
+      } else {
+        if (xLevel === 'ok') xLevel = 'warn';
+        xSummary = `${xSummary} · 未获取到最新版`;
+        xDetail = `${xDetail} 已尝试联网检查最新版本，但未获取到有效版本信息。`;
+      }
     }
+    items.push({
+      key: 'xray',
+      title: 'Xray 内核与回滚保护',
+      level: xLevel,
+      summary: xSummary,
+      detail: xDetail,
+    });
   }
 
   // 5. 系统资源水位
@@ -435,12 +452,14 @@ async function runDiagHealthCheck() {
   if (!selected || !current?.installed || diagHealthRunning) return;
   const reqHost = selected;
   const epoch = ++diagHealthEpoch;
+  const checkLatest = Boolean($('diag-health-check-latest')?.checked);
   diagHealthRunning = true;
   const btn = $('diag-health-check-btn');
   if (btn) {
     btn.disabled = true;
     btn.textContent = '正在执行全面体检…';
   }
+  if ($('diag-health-check-latest')) $('diag-health-check-latest').disabled = true;
   if ($('diag-log-toolbar')) $('diag-log-toolbar').hidden = true;
   if ($('diag-output')) $('diag-output').hidden = true;
   const reportBox = $('diag-health-report');
@@ -458,10 +477,10 @@ async function runDiagHealthCheck() {
     const [statusRes, tlsRes, xrayRes] = await Promise.allSettled([
       statusTask,
       perform('tls', {}, reqHost),
-      perform('xray_version_info', {check_latest: false}, reqHost),
+      perform('xray_version_info', {check_latest: checkLatest}, reqHost),
     ]);
     if (epoch !== diagHealthEpoch || reqHost !== selected) return;
-    const report = buildDiagHealthReport(statusRes, tlsRes, xrayRes);
+    const report = buildDiagHealthReport(statusRes, tlsRes, xrayRes, {checkLatest});
     renderDiagHealthReport(report);
   } finally {
     if (epoch === diagHealthEpoch) {

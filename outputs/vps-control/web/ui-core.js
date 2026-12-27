@@ -514,6 +514,9 @@ function availability() {
   if ($('diag-health-check-btn')) {
     $('diag-health-check-btn').disabled = !installed || diagHealthRunning;
   }
+  if ($('diag-health-check-latest')) {
+    $('diag-health-check-latest').disabled = !installed || diagHealthRunning;
+  }
   const migSource = migrationSourceHost();
   const targetId = $('migration-target').value;
   const targetHost = hosts.find(h => h.id === targetId);

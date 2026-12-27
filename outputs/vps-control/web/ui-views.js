@@ -1149,6 +1149,10 @@ function resetDiagHealthReport() {
     btn.textContent = '一键全面体检';
     btn.disabled = !Boolean(current && current.installed);
   }
+  const latestOpt = $('diag-health-check-latest');
+  if (latestOpt) {
+    latestOpt.disabled = !Boolean(current && current.installed);
+  }
   const box = $('diag-health-report');
   if (box) {
     box.hidden = true;

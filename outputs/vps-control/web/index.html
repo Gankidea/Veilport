@@ -195,6 +195,12 @@
           <button type="button" class="button secondary" id="view-logs">查看脱敏运行日志</button>
           <button type="button" class="text-button danger" id="restart-service">重启代理服务</button>
         </div>
+        <div class="diag-health-options">
+          <label class="checkbox-label diag-health-opt-label" for="diag-health-check-latest">
+            <input type="checkbox" id="diag-health-check-latest">
+            <span>体检时联网检查 Xray 最新版本</span>
+          </label>
+        </div>
         <div id="diag-health-report" class="diag-health-report" hidden aria-live="polite"></div>
         <div id="diag-log-toolbar" class="diag-log-toolbar" hidden>
           <div class="diag-log-row">
