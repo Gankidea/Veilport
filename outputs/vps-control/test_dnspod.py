@@ -460,13 +460,33 @@ class DnspodUnitTests(unittest.TestCase):
                 (cert_dir / name).write_text("dummy")
             backup_dir = Path(tmp) / "backup"
             backup_dir.mkdir()
+            orig_path = restore_service.Path
+            tmp_root = orig_path(tmp)
+            tmp_resolved = tmp_root.resolve()
+            fake_root = tmp_root / "rootfs"
+            fake_root.mkdir()
+
+            def _isolated_path(*parts):
+                candidate = orig_path(*parts)
+                if candidate.is_absolute():
+                    if (
+                        candidate == tmp_root
+                        or tmp_root in candidate.parents
+                        or candidate == tmp_resolved
+                        or tmp_resolved in candidate.parents
+                    ):
+                        return candidate
+                    rel = str(candidate).lstrip("/")
+                    return fake_root / rel if rel else fake_root
+                return candidate
+
             target = {"id": "phx", "host": "192.0.2.18", "port": 2222}
 
-            with patch.object(restore_service, "is_node_only_upgrade", return_value=True), \
+            with patch.object(restore_service, "Path", side_effect=_isolated_path), \
+                    patch.object(restore_service, "is_node_only_upgrade", return_value=True), \
                     patch.object(restore_service, "check_empty", side_effect=[None, ValueError("目标端口 443 已占用，拒绝覆盖现有服务")]), \
                     patch.object(restore_service.tempfile, "mkdtemp", return_value=str(backup_dir)), \
                     patch.object(restore_service.shutil, "rmtree"), \
-                    patch.object(restore_service.Path, "unlink"), \
                     patch.object(restore_service, "run") as mock_run, \
                     patch.object(restore_service.subprocess, "run") as mock_sub:
                 with self.assertRaises(ValueError):

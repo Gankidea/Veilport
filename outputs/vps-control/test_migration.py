@@ -1070,10 +1070,31 @@ class MigrationTests(unittest.TestCase):
             (backup_dir / 'etc/vps-control').mkdir(parents=True)
             (backup_dir / 'etc/vps-control/state.json').write_text('orig-state')
 
+            orig_path = restore_service.Path
+            tmp_root = orig_path(tmp)
+            tmp_resolved = tmp_root.resolve()
+            fake_root = tmp_root / 'rootfs'
+            (fake_root / 'usr/sbin').mkdir(parents=True)
+
+            def _isolated_path(*parts):
+                candidate = orig_path(*parts)
+                if candidate.is_absolute():
+                    if (
+                        candidate == tmp_root
+                        or tmp_root in candidate.parents
+                        or candidate == tmp_resolved
+                        or tmp_resolved in candidate.parents
+                    ):
+                        return candidate
+                    rel = str(candidate).lstrip('/')
+                    return fake_root / rel if rel else fake_root
+                return candidate
+
             target = {'id': 'dg', 'host': '1.1.1.1', 'port': 22, 'user': 'root'}
             fake_packages = Path(tmp) / 'packages'
             (fake_packages / 'etc/nginx').mkdir(parents=True)
-            with patch.object(restore_service, 'is_node_only_upgrade', return_value=True), \
+            with patch.object(restore_service, 'Path', side_effect=_isolated_path), \
+                    patch.object(restore_service, 'is_node_only_upgrade', return_value=True), \
                     patch.object(restore_service, 'check_empty'), \
                     patch.object(restore_service.tempfile, 'mkdtemp', return_value=str(backup_dir)), \
                     patch.object(restore_service, 'run', side_effect=lambda *a, **kw: None), \
@@ -1082,21 +1103,9 @@ class MigrationTests(unittest.TestCase):
                     patch.object(restore_service.shutil, 'rmtree') as rmtree, \
                     patch.object(restore_service.shutil, 'copytree') as copytree, \
                     patch.object(restore_service.subprocess, 'run') as sub_run:
-                # Test packages=None path using patched Path('/usr/sbin/policy-rc.d') via Path.write_text/chmod/unlink
-                orig_write_text = Path.write_text
-                orig_chmod = Path.chmod
-                def safe_write_text(p, text, *a, **kw):
-                    if str(p) == '/usr/sbin/policy-rc.d':
-                        return 0
-                    return orig_write_text(p, text, *a, **kw)
-                def safe_chmod(p, mode):
-                    if str(p) == '/usr/sbin/policy-rc.d':
-                        return None
-                    return orig_chmod(p, mode)
-                with patch.object(Path, 'write_text', safe_write_text), \
-                        patch.object(Path, 'chmod', safe_chmod):
-                    with self.assertRaisesRegex(RuntimeError, 'boom_midway'):
-                        restore_service.restore(work, target)
+                with self.assertRaisesRegex(RuntimeError, 'boom_midway'):
+                    restore_service.restore(work, target)
+            self.assertFalse((fake_root / 'usr/sbin/policy-rc.d').exists())
             self.assertTrue(any(c.args[0] == ['systemctl', 'disable', '--now', 'vps-web', 'vps-xray', 'nginx'] for c in sub_run.call_args_list))
             self.assertTrue(any(c.args[0] == '/opt/vps-control' for c in rmtree.call_args_list))
             self.assertTrue(any(c.args[0] == '/var/lib/vps-web' for c in rmtree.call_args_list))
