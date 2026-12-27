@@ -1235,6 +1235,44 @@ class HostedHandler(app.Handler):
         )
         return self.send(200, {"ok": True, "data": {"passkey": created, "passkeys": all_rows}})
 
+    def passkey_rename(self, session):
+        ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
+        try:
+            body = self.read_body()
+        except (ValueError, OSError):
+            return self.send(400, {"ok": False, "error": "重命名通行密钥请求格式不正确"})
+        if not isinstance(body, dict):
+            return self.send(400, {"ok": False, "error": "重命名通行密钥请求格式不正确"})
+        cred_id = body.get("id")
+        if not isinstance(cred_id, str) or not cred_id.strip():
+            return self.send(400, {"ok": False, "error": "请指定要重命名的通行密钥"})
+        with AUTH_LOCK:
+            now_post = time.time()
+            still_alive = any(v is session and v["expires"] > now_post for v in SESSIONS.values())
+        if not still_alive:
+            return self.send(401, {"ok": False, "error": "登录已过期，请重新登录"})
+        try:
+            res = webauthn_auth.rename_passkey(app.DATA, cred_id, body.get("name"))
+        except webauthn_auth.PasskeyConfigError as err:
+            audit_log.record_event(app.DATA, "passkey_rename", actor="admin", ip=ip, target="passkey", ok=False, detail=str(err))
+            return self.send(503, {"ok": False, "error": str(err)})
+        except KeyError:
+            return self.send(404, {"ok": False, "error": "指定的通行密钥不存在或已被删除"})
+        except ValueError as err:
+            return self.send(400, {"ok": False, "error": str(err)})
+        updated = res["passkey"]
+        if res["changed"]:
+            audit_log.record_event(
+                app.DATA,
+                "passkey_rename",
+                actor="admin",
+                ip=ip,
+                target=updated["name"],
+                ok=True,
+                detail=f"已重命名通行密钥（「{res['previous_name']}」→「{updated['name']}」 / {updated['alg']} / {updated['rp_id']}）",
+            )
+        return self.send(200, {"ok": True, "data": {"passkey": updated, "passkeys": res["passkeys"]}})
+
     def passkey_delete(self, session):
         ip = _sanitize_ip(self.headers.get("X-Real-IP", "unknown"))
         now = time.time()
@@ -1677,6 +1715,8 @@ class HostedHandler(app.Handler):
             return self.passkey_register_options(session)
         if self.path == "/panel/api/passkeys/register/verify":
             return self.passkey_register_verify(session)
+        if self.path == "/panel/api/passkeys/rename":
+            return self.passkey_rename(session)
         if self.path == "/panel/api/passkeys/delete":
             return self.passkey_delete(session)
         if self.path == "/panel/api/disaster/verify":

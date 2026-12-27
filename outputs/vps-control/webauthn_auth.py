@@ -871,6 +871,32 @@ def authenticate_passkey(
         return _public_credential(target)
 
 
+def rename_passkey(data_dir: Path, cred_id: str, new_name: object) -> dict:
+    """Atomically rename a registered passkey without altering key material or counters."""
+    if not isinstance(cred_id, str) or not cred_id.strip():
+        raise KeyError("指定的通行密钥不存在")
+    clean_name = sanitize_passkey_name(new_name, default="")
+    if not clean_name:
+        raise ValueError("通行密钥名称不能为空")
+    target_id = cred_id.strip()
+    with _PASSKEYS_LOCK:
+        creds = _load_credentials_locked(data_dir)
+        target = next((c for c in creds if hmac.compare_digest(c["id"], target_id)), None)
+        if target is None:
+            raise KeyError("指定的通行密钥不存在")
+        previous_name = target["name"]
+        changed = previous_name != clean_name
+        if changed:
+            target["name"] = clean_name
+            _save_credentials_locked(data_dir, creds)
+        return {
+            "passkey": _public_credential(target),
+            "previous_name": previous_name,
+            "changed": changed,
+            "passkeys": [_public_credential(c) for c in creds],
+        }
+
+
 def delete_passkey(data_dir: Path, cred_id: str) -> dict:
     """Atomically remove a registered passkey by credential ID."""
     if not isinstance(cred_id, str) or not cred_id.strip():

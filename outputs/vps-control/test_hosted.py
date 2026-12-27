@@ -3041,6 +3041,126 @@ class Phase2HostedSecurityTests(unittest.TestCase):
             self.assertIn("passkey_login_success", ev_names)
             self.assertIn("passkey_delete", ev_names)
 
+    def test_passkey_rename_validation_auth_fail_closed_and_audit(self):
+        """In-place passkey rename: auth/CSRF/Origin guards, name sanitization, key preservation, Fail-Closed 503, and audit."""
+        import stat
+        import webauthn_auth
+
+        auth = self.login()
+        with tempfile.TemporaryDirectory() as key_dir:
+            kd = Path(key_dir)
+            priv, cose = self._generate_openssl_keypair("ES256", kd, "ren")
+            cid = b"ren-cred-0001"
+
+            # Register one passkey
+            c_ro, _, b_ro = self.request(
+                "/panel/api/passkeys/register/options",
+                {"current_password": "test-password-123", "name": "MacBook Touch ID"},
+                **{**auth, "X-Real-IP": "198.51.100.71"},
+            )
+            self.assertEqual(c_ro, 200, b_ro)
+            ro = json.loads(b_ro)["data"]
+            att = self._build_attestation_credential(
+                cred_id=cid,
+                cose_key=cose,
+                challenge=ro["publicKey"]["challenge"],
+                rp_id="example.com",
+                origin="https://example.com",
+                sign_count=2,
+            )
+            c_rv, _, b_rv = self.request(
+                "/panel/api/passkeys/register/verify",
+                {"challenge_id": ro["challenge_id"], "credential": att},
+                **{**auth, "X-Real-IP": "198.51.100.71"},
+            )
+            self.assertEqual(c_rv, 200, b_rv)
+            created = json.loads(b_rv)["data"]["passkey"]
+            cred_id = created["id"]
+            before_disk = json.loads((self.root / "passkeys.json").read_text(encoding="utf-8"))["credentials"][0]
+
+            # 1) Unauthenticated / missing CSRF / bad Origin rejected
+            self.assertEqual(self.request("/panel/api/passkeys/rename", {"id": cred_id, "name": "New"})[0], 401)
+            self.assertEqual(
+                self.request("/panel/api/passkeys/rename", {"id": cred_id, "name": "New"}, Cookie=auth["Cookie"], **{"X-CSRF-Token": "bad"})[0],
+                401,
+            )
+            self.assertEqual(
+                self.request("/panel/api/passkeys/rename", {"id": cred_id, "name": "New"}, **{**auth, "Origin": "https://evil.example"})[0],
+                403,
+            )
+
+            # 2) Input validation & 404
+            self.assertEqual(self.request("/panel/api/passkeys/rename", {"id": "", "name": "Valid"}, **auth)[0], 400)
+            self.assertEqual(self.request("/panel/api/passkeys/rename", {"id": "nonexistent-id", "name": "Valid"}, **auth)[0], 404)
+            for bad_name in (None, "", "   ", "\x00\t\n", 123, "A" * 41):
+                c_bad, _, _ = self.request("/panel/api/passkeys/rename", {"id": cred_id, "name": bad_name}, **auth)
+                self.assertEqual(c_bad, 400, f"expected 400 for bad name {bad_name!r}")
+
+            # 3) Valid rename with whitespace & control-char normalization
+            c_ok, _, b_ok = self.request(
+                "/panel/api/passkeys/rename",
+                {"id": cred_id, "name": "  书房\tMacBook\x07  Pro  "},
+                **{**auth, "X-Real-IP": "198.51.100.72"},
+            )
+            self.assertEqual(c_ok, 200, b_ok)
+            self.assertNotIn("BEGIN PUBLIC KEY", b_ok.decode("utf-8"))
+            ok_data = json.loads(b_ok)["data"]
+            self.assertEqual(ok_data["passkey"]["name"], "书房 MacBook Pro")
+            self.assertEqual(ok_data["passkeys"][0]["name"], "书房 MacBook Pro")
+
+            # Disk persistence: mode 0o600 and all non-name fields preserved verbatim
+            pk_file = self.root / "passkeys.json"
+            self.assertEqual(stat.S_IMODE(pk_file.stat().st_mode), 0o600)
+            after_disk = json.loads(pk_file.read_text(encoding="utf-8"))["credentials"][0]
+            self.assertEqual(after_disk["name"], "书房 MacBook Pro")
+            for k in ("id", "rp_id", "alg", "cose_alg", "public_key_pem", "sign_count", "aaguid", "transports", "created_at", "last_used_at"):
+                self.assertEqual(after_disk[k], before_disk[k], f"field {k} altered on rename")
+
+            # Audit log recorded passkey_rename with old -> new
+            ren_events = [e for e in app.audit_log.query_events(self.root, limit=30, event_prefix="passkey") if e["event"] == "passkey_rename"]
+            self.assertEqual(len(ren_events), 1)
+            self.assertTrue(ren_events[0]["ok"])
+            self.assertIn("MacBook Touch ID", ren_events[0]["detail"])
+            self.assertIn("书房 MacBook Pro", ren_events[0]["detail"])
+
+            # 4) No-op rename to identical name succeeds without duplicate audit noise
+            c_noop, _, b_noop = self.request(
+                "/panel/api/passkeys/rename",
+                {"id": cred_id, "name": "书房 MacBook Pro"},
+                **{**auth, "X-Real-IP": "198.51.100.72"},
+            )
+            self.assertEqual(c_noop, 200, b_noop)
+            ren_events_after = [e for e in app.audit_log.query_events(self.root, limit=30, event_prefix="passkey") if e["event"] == "passkey_rename"]
+            self.assertEqual(len(ren_events_after), 1)
+
+            # 5) Renamed passkey still authenticates cleanly
+            c_lo, _, b_lo = self.request("/panel/api/passkeys/login/options", {}, **{"X-Real-IP": "198.51.100.73"})
+            self.assertEqual(c_lo, 200, b_lo)
+            lo = json.loads(b_lo)["data"]
+            asr = self._build_assertion_credential(
+                cred_id=cid,
+                priv_pem=priv,
+                challenge=lo["publicKey"]["challenge"],
+                rp_id="example.com",
+                origin="https://example.com",
+                sign_count=3,
+            )
+            c_lv, _, b_lv = self.request(
+                "/panel/api/passkeys/login/verify",
+                {"challenge_id": lo["challenge_id"], "credential": asr},
+                **{"X-Real-IP": "198.51.100.73"},
+            )
+            self.assertEqual(c_lv, 200, b_lv)
+
+            # 6) Corrupt passkeys.json -> Fail-Closed HTTP 503
+            pk_file.write_text("{CORRUPT_PASSKEYS", encoding="utf-8")
+            self.assertEqual(
+                self.request("/panel/api/passkeys/rename", {"id": cred_id, "name": "Another"}, **auth)[0],
+                503,
+            )
+            with self.assertRaises(webauthn_auth.PasskeyConfigError):
+                webauthn_auth.rename_passkey(self.root, cred_id, "Another")
+
     def test_passkey_adversarial_attacks_fail_closed_and_rate_limit(self):
         auth1 = self.login()
         auth2 = self.login()

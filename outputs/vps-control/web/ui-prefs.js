@@ -814,6 +814,7 @@ async function loadTotpStatus() {
 
 /* ---------- Passkey / WebAuthn Management ---------- */
 let passkeysState = [];
+let passkeyRenameTargetId = '';
 let passkeyDeleteTargetId = '';
 
 function passkeyB64urlToBytes(str) {
@@ -857,6 +858,12 @@ function updatePasskeyEnvironmentNotice() {
 
 function renderPasskeysList(items) {
   passkeysState = Array.isArray(items) ? items : [];
+  if (passkeyRenameTargetId && !passkeysState.some((pk) => pk.id === passkeyRenameTargetId)) {
+    passkeyRenameTargetId = '';
+  }
+  if (passkeyDeleteTargetId && !passkeysState.some((pk) => pk.id === passkeyDeleteTargetId)) {
+    passkeyDeleteTargetId = '';
+  }
   const box = $('passkeys-list');
   const pill = $('passkeys-count-pill');
   if (pill) {
@@ -870,11 +877,12 @@ function renderPasskeysList(items) {
     return;
   }
   const nodes = passkeysState.map((pk) => {
+    const displayName = pk.name || '通行密钥';
     const wrap = element('div', 'passkey-item');
     const row = element('div', 'security-row');
     const main = element('div', 'security-row-main');
     const title = element('div', 'security-row-title');
-    title.append(element('strong', '', pk.name || '通行密钥'));
+    title.append(element('strong', '', displayName));
     title.append(element('span', 'pill info passkey-alg-pill', pk.alg || 'ES256'));
     if (pk.rp_id) title.append(element('code', 'audit-event-code', pk.rp_id));
     main.append(title);
@@ -887,10 +895,30 @@ function renderPasskeysList(items) {
     row.append(main);
 
     const ops = element('div', 'security-row-ops');
+    const renameBtn = element('button', 'text-button', '重命名');
+    renameBtn.type = 'button';
+    renameBtn.dataset.passkeyRenameTrigger = pk.id;
+    renameBtn.setAttribute('aria-expanded', passkeyRenameTargetId === pk.id ? 'true' : 'false');
+    renameBtn.setAttribute('aria-label', `重命名通行密钥「${displayName}」`);
+    renameBtn.onclick = () => {
+      passkeyDeleteTargetId = '';
+      passkeyRenameTargetId = passkeyRenameTargetId === pk.id ? '' : pk.id;
+      renderPasskeysList(passkeysState);
+      if (passkeyRenameTargetId) {
+        const nameEl = box.querySelector('[data-passkey-rename-input]');
+        if (nameEl) {
+          nameEl.focus();
+          nameEl.select();
+        }
+      }
+    };
     const delBtn = element('button', 'text-button danger', '删除');
     delBtn.type = 'button';
     delBtn.dataset.passkeyDeleteTrigger = pk.id;
+    delBtn.setAttribute('aria-expanded', passkeyDeleteTargetId === pk.id ? 'true' : 'false');
+    delBtn.setAttribute('aria-label', `删除通行密钥「${displayName}」`);
     delBtn.onclick = () => {
+      passkeyRenameTargetId = '';
       passkeyDeleteTargetId = passkeyDeleteTargetId === pk.id ? '' : pk.id;
       renderPasskeysList(passkeysState);
       if (passkeyDeleteTargetId) {
@@ -898,13 +926,94 @@ function renderPasskeysList(items) {
         if (pwdEl) pwdEl.focus();
       }
     };
-    ops.append(delBtn);
+    ops.append(renameBtn, delBtn);
     row.append(ops);
     wrap.append(row);
 
+    if (passkeyRenameTargetId === pk.id) {
+      const renameForm = element('form', 'passkey-rename-inline');
+      const label = element('label', 'passkey-rename-label', `重命名「${displayName}」（1–40 个字符）`);
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.name = 'name';
+      nameInput.autocomplete = 'off';
+      nameInput.maxLength = 40;
+      nameInput.required = true;
+      nameInput.value = pk.name || '';
+      nameInput.placeholder = '例如 书房 MacBook Pro Touch ID';
+      nameInput.dataset.passkeyRenameInput = pk.id;
+      label.append(nameInput);
+      const errEl = element('p', 'passkey-inline-error');
+      errEl.setAttribute('role', 'alert');
+      errEl.hidden = true;
+      const actions = element('div', 'passkey-rename-actions');
+      const cancelBtn = element('button', 'text-button', '取消');
+      cancelBtn.type = 'button';
+      const closeRename = (restoreFocus) => {
+        passkeyRenameTargetId = '';
+        renderPasskeysList(passkeysState);
+        if (restoreFocus) {
+          const trigger = Array.from(box.querySelectorAll('[data-passkey-rename-trigger]'))
+            .find((el) => el.dataset.passkeyRenameTrigger === pk.id);
+          if (trigger) trigger.focus();
+        }
+      };
+      cancelBtn.onclick = () => closeRename(true);
+      const saveBtn = element('button', 'button secondary', '保存名称');
+      saveBtn.type = 'submit';
+      actions.append(cancelBtn, saveBtn);
+      renameForm.append(label, errEl, actions);
+      renameForm.onkeydown = (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeRename(true);
+        }
+      };
+      renameForm.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const cleaned = nameInput.value.replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!cleaned) {
+          errEl.textContent = '请输入新的设备名称（1–40 个字符）。';
+          errEl.hidden = false;
+          nameInput.focus();
+          return;
+        }
+        if (cleaned.length > 40) {
+          errEl.textContent = '设备名称不能超过 40 个字符。';
+          errEl.hidden = false;
+          nameInput.focus();
+          return;
+        }
+        if (cleaned === (pk.name || '')) {
+          closeRename(true);
+          notice('通行密钥名称未变化。');
+          return;
+        }
+        errEl.hidden = true;
+        saveBtn.disabled = true;
+        cancelBtn.disabled = true;
+        nameInput.disabled = true;
+        try {
+          const res = await api('/api/passkeys/rename', {id: pk.id, name: cleaned});
+          passkeyRenameTargetId = '';
+          renderPasskeysList(res.passkeys);
+          loadAuditLog().catch(() => {});
+          notice(`已将通行密钥重命名为「${res.passkey?.name || cleaned}」。`);
+        } catch (err) {
+          errEl.textContent = err?.message || '重命名通行密钥失败，请稍后重试。';
+          errEl.hidden = false;
+          saveBtn.disabled = false;
+          cancelBtn.disabled = false;
+          nameInput.disabled = false;
+          nameInput.focus();
+        }
+      };
+      wrap.append(renameForm);
+    }
+
     if (passkeyDeleteTargetId === pk.id) {
       const confirmForm = element('form', 'passkey-delete-inline');
-      const label = element('label', 'passkey-delete-label', `删除「${pk.name || '通行密钥'}」需验证当前管理员密码`);
+      const label = element('label', 'passkey-delete-label', `删除「${displayName}」需验证当前管理员密码`);
       const pwdInput = document.createElement('input');
       pwdInput.type = 'password';
       pwdInput.name = 'current_password';
@@ -944,7 +1053,7 @@ function renderPasskeysList(items) {
           passkeyDeleteTargetId = '';
           renderPasskeysList(res.passkeys);
           loadAuditLog().catch(() => {});
-          notice(`已删除通行密钥「${pk.name || '通行密钥'}」。`);
+          notice(`已删除通行密钥「${displayName}」。`);
         } catch (err) {
           errEl.textContent = err?.message || '删除通行密钥失败，请核对密码后重试。';
           errEl.hidden = false;

@@ -3448,6 +3448,33 @@ textarea {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
+.passkey-rename-inline {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+}
+.passkey-rename-label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink);
+}
+.passkey-rename-label input {
+  width: 100%;
+  background: var(--surface);
+  color: var(--ink);
+}
+.passkey-rename-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .passkey-delete-inline {
   display: grid;
   gap: 10px;
@@ -3788,6 +3815,7 @@ textarea {
   .security-row-ops {
     justify-content: flex-end;
   }
+  .passkey-rename-label input,
   .passkey-delete-label input,
   .passkey-add-form input {
     font-size: 16px;

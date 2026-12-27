@@ -4322,13 +4322,73 @@ def run_passkey_webauthn_e2e(cdp):
                 sess_doc = json.loads(sessions_file.read_text(encoding="utf-8"))
                 assert len(sess_doc.get("sessions") or []) >= 1 and sess_doc["sessions"][0]["remembered"] is True
 
-                # 5) Inspect updated last_used_at & delete passkey using in-page password confirmation (no window.prompt)
+                # 5) Inspect updated last_used_at, test in-place rename (validation, mutual exclusion, Escape, WCAG/6-viewport, persistence), then delete
                 cdp.eval("view('settings'); setSettingsTab('billing');")
                 wait_until(
                     cdp,
                     "document.getElementById('passkeys-list').textContent.includes('MacBook Touch ID') && !document.getElementById('passkeys-list').textContent.includes('尚未使用')",
                     "passkey last_used_at updated",
                 )
+                cdp.eval("document.querySelector('[data-passkey-rename-trigger]').click()")
+                wait_until(
+                    cdp,
+                    "document.querySelector('.passkey-rename-inline input[name=\"name\"]')?.value === 'MacBook Touch ID'",
+                    "inline rename form opened with prefilled name",
+                )
+                # Verify WCAG AA contrast & 6-viewport geometry WITH inline rename form open (including >=16px mobile input)
+                check_theme_contrast(cdp, [
+                    [".passkey-rename-label", 4.5],
+                    [".passkey-rename-inline button[type=\"submit\"]", 4.5],
+                ], "passkey-rename-inline")
+                for theme in ("light", "dark"):
+                    cdp.eval(f"document.documentElement.dataset.theme = '{theme}';")
+                    for width, height in ((1440, 900), (1280, 800), (1024, 768), (768, 1024), (390, 844), (320, 568)):
+                        cdp.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 640})
+                        check_layout_geometry(cdp, f"passkey-rename-{theme}", page_kind="console", width=width)
+                        if width < 640:
+                            fs = cdp.eval("parseFloat(getComputedStyle(document.querySelector('.passkey-rename-label input')).fontSize)")
+                            assert fs >= 16.0, f"mobile rename input font-size must be >= 16px, got {fs}"
+                cdp.eval("delete document.documentElement.dataset.theme;")
+                cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+
+                # Whitespace-only input shows inline error without closing
+                cdp.eval("""(() => {
+                    const f = document.querySelector('.passkey-rename-inline');
+                    f.elements.name.value = '   ';
+                    f.requestSubmit();
+                })()""")
+                wait_until(
+                    cdp,
+                    "document.querySelector('.passkey-rename-inline .passkey-inline-error') && !document.querySelector('.passkey-rename-inline .passkey-inline-error').hidden",
+                    "inline rename empty validation shown",
+                )
+
+                # Mutual exclusion: opening delete closes rename; opening rename closes delete; Escape closes rename
+                cdp.eval("document.querySelector('[data-passkey-delete-trigger]').click()")
+                wait_until(cdp, "Boolean(document.querySelector('.passkey-delete-inline')) && !document.querySelector('.passkey-rename-inline')", "delete closed rename")
+                cdp.eval("document.querySelector('[data-passkey-rename-trigger]').click()")
+                wait_until(cdp, "Boolean(document.querySelector('.passkey-rename-inline')) && !document.querySelector('.passkey-delete-inline')", "rename closed delete")
+                cdp.eval("document.querySelector('.passkey-rename-inline').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}))")
+                wait_until(cdp, "!document.querySelector('.passkey-rename-inline')", "Escape closed rename form")
+
+                # Perform real in-place rename and verify UI + disk persistence
+                cdp.eval("document.querySelector('[data-passkey-rename-trigger]').click()")
+                wait_until(cdp, "Boolean(document.querySelector('.passkey-rename-inline input[name=\"name\"]'))", "inline rename reopened")
+                cdp.eval("""(() => {
+                    const f = document.querySelector('.passkey-rename-inline');
+                    f.elements.name.value = '书房 MacBook Pro Touch ID';
+                    f.requestSubmit();
+                })()""")
+                wait_until(
+                    cdp,
+                    "!document.querySelector('.passkey-rename-inline') && document.querySelector('#passkeys-list .security-row-title strong')?.textContent === '书房 MacBook Pro Touch ID'",
+                    "passkey renamed in place",
+                )
+                assert stat.S_IMODE(pk_file.stat().st_mode) == 0o600, "passkeys.json must stay 0600 after rename"
+                pk_doc_renamed = json.loads(pk_file.read_text(encoding="utf-8"))
+                assert pk_doc_renamed["credentials"][0]["name"] == "书房 MacBook Pro Touch ID"
+
+                # Delete renamed passkey using in-page password confirmation (no window.prompt)
                 cdp.eval("document.querySelector('[data-passkey-delete-trigger]').click()")
                 wait_until(cdp, "Boolean(document.querySelector('.passkey-delete-inline input[name=\"current_password\"]'))", "inline delete confirm opened")
 
@@ -4350,7 +4410,7 @@ def run_passkey_webauthn_e2e(cdp):
 
                 # Verify audit events were recorded
                 ev_names = [e["event"] for e in app.audit_log.query_events(data_dir, limit=30, event_prefix="passkey")]
-                assert {"passkey_register", "passkey_login_success", "passkey_delete"}.issubset(set(ev_names)), ev_names
+                assert {"passkey_register", "passkey_login_success", "passkey_rename", "passkey_delete"}.issubset(set(ev_names)), ev_names
                 print("PASSKEY_WEBAUTHN_E2E_OK")
             finally:
                 if authenticator_id:
